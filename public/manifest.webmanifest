@@ -1,0 +1,12 @@
+{
+  "name": "HomeStudio 3D",
+  "short_name": "HomeStudio",
+  "description": "Wohnungen und Häuser maßstabsgetreu planen, in 3D einrichten und virtuell begehen.",
+  "lang": "de",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#FBF9F6",
+  "theme_color": "#FBF9F6",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

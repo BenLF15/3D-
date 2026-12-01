@@ -1,0 +1,645 @@
+import { useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { centroid, floorElevation, polygonArea, pointInPolygon, projectOnSegment, wallLength, wallSegments } from '../model/geometry';
+import { useEditor } from '../model/store';
+import type { Floor, Vec2 } from '../model/types';
+import { applyWallCut, buildModel, type BuiltModel } from '../three/buildModel';
+import { useTheme } from '../theme';
+import { Icon } from './Icon';
+import { Joystick, joystickInput } from './Joystick';
+import { stairsAt } from '../model/stairs';
+
+export type ViewPreset = 'persp' | 'top' | 'front' | 'side';
+export type WallMode = 'auto' | 'full' | 'low';
+
+/** Lets the export menu grab a screenshot of the current 3D view. */
+export const viewerApi: { current: { screenshot(): string } | null } = { current: null };
+
+const EYE = 1.65;
+const RADIUS = 0.22;
+const LOW_CUT = 1.1;
+const AUTO_CUT = 0.45;
+
+interface Ctx {
+  renderer: THREE.WebGLRenderer;
+  scene: THREE.Scene;
+  camera: THREE.PerspectiveCamera;
+  controls: OrbitControls;
+  sun: THREE.DirectionalLight;
+  ground: THREE.Mesh;
+  model: BuiltModel | null;
+  selBox: THREE.BoxHelper | null;
+  dirty: boolean;
+  tween: { from: [THREE.Vector3, THREE.Vector3]; to: [THREE.Vector3, THREE.Vector3]; t0: number; dur: number } | null;
+  walk: { pos: THREE.Vector3; yaw: number; pitch: number; target: THREE.Vector3 | null; floor: number; eyeY: number; onStairs: boolean; lastU: number };
+  keys: Set<string>;
+}
+
+function cssVar(name: string, fallback: string) {
+  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return v || fallback;
+}
+
+/** Wall pieces that block walking (everything except door openings). */
+function collisionSegments(p: Floor) {
+  const out: { a: Vec2; b: Vec2; r: number }[] = [];
+  for (const w of p.walls) {
+    const L = wallLength(w);
+    if (L < 0.01) continue;
+    const dx = (w.b.x - w.a.x) / L;
+    const dy = (w.b.y - w.a.y) / L;
+    for (const s of wallSegments(w, p.openings)) {
+      if (s.bottom > 1.0) continue; // lintel above an opening: walk under it
+      out.push({ a: { x: w.a.x + dx * s.from, y: w.a.y + dy * s.from }, b: { x: w.a.x + dx * s.to, y: w.a.y + dy * s.to }, r: w.thickness / 2 });
+    }
+  }
+  return out;
+}
+
+/** Picks a good starting point for the walkthrough: centre of the living room or largest room. */
+function walkStart(p: Floor) {
+  const rooms = [...p.rooms].sort((a, b) => polygonArea(b.points) - polygonArea(a.points));
+  const r = rooms.find((x) => /wohn/i.test(x.name)) ?? rooms[0];
+  if (!r) return { pos: new THREE.Vector3(0, EYE, 0), yaw: 0 };
+  let c = centroid(r.points);
+  if (!pointInPolygon(c, r.points)) c = r.points[0];
+  // Look toward the far side of the room (longest extent from the centre).
+  const far = r.points.reduce((best, q) => (Math.hypot(q.x - c.x, q.y - c.y) > Math.hypot(best.x - c.x, best.y - c.y) ? q : best), r.points[0]);
+  const yaw = Math.atan2(-(far.x - c.x), -(far.y - c.y));
+  return { pos: new THREE.Vector3(c.x, EYE, c.y), yaw };
+}
+
+export function Viewer3D() {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const ctxRef = useRef<Ctx | null>(null);
+  const project = useEditor((s) => s.project)!;
+  const mode = useEditor((s) => s.mode);
+  const selection = useEditor((s) => s.selection);
+  const { dark } = useTheme();
+  const [preset, setPreset] = useState<ViewPreset>('persp');
+  const [wallMode, setWallMode] = useState<WallMode>('auto');
+  const [room, setRoom] = useState<string | null>(null);
+  const [hintVisible, setHintVisible] = useState(true);
+  const wallModeRef = useRef(wallMode);
+  wallModeRef.current = wallMode;
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const projectRef = useRef(project);
+  projectRef.current = project;
+  const collRef = useRef(project.floors.map(collisionSegments));
+  const fitPending = useRef(true);
+  const floorIndex = useEditor((s) => s.floorIndex);
+  const floorRef = useRef(floorIndex);
+  floorRef.current = floorIndex;
+  const [showAll, setShowAll] = useState(false);
+  const showAllRef = useRef(showAll);
+  showAllRef.current = showAll;
+  const [walkFloor, setWalkFloor] = useState(0);
+
+  // ---------- one-time setup ----------
+  useEffect(() => {
+    const host = hostRef.current!;
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    const mobile = matchMedia('(max-width: 860px)').matches;
+    renderer.setPixelRatio(Math.min(devicePixelRatio, mobile ? 1.5 : 2));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.NeutralToneMapping;
+    renderer.toneMappingExposure = 1.05;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    host.appendChild(renderer.domElement);
+    renderer.domElement.setAttribute('aria-label', '3D-Ansicht der Wohnung');
+    renderer.domElement.tabIndex = 0;
+
+    const scene = new THREE.Scene();
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = env;
+    scene.environmentIntensity = 0.75;
+
+    const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 400);
+    camera.position.set(10, 12, 14);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.09;
+    controls.maxPolarAngle = Math.PI * 0.495;
+    controls.minDistance = 1.5;
+    controls.maxDistance = 120;
+    controls.screenSpacePanning = false;
+
+    const hemi = new THREE.HemisphereLight('#fff8ef', '#b9ae9f', 0.55);
+    scene.add(hemi);
+    const sun = new THREE.DirectionalLight('#fff3e2', 2.0);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(mobile ? 1024 : 2048, mobile ? 1024 : 2048);
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.02;
+    sun.shadow.radius = 3;
+    scene.add(sun, sun.target);
+
+    const ground = new THREE.Mesh(new THREE.CircleGeometry(200, 64), new THREE.MeshStandardMaterial({ color: '#e9e3da', roughness: 1 }));
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = -0.01;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    const ctx: Ctx = {
+      renderer,
+      scene,
+      camera,
+      controls,
+      sun,
+      ground,
+      model: null,
+      selBox: null,
+      dirty: true,
+      tween: null,
+      walk: { pos: new THREE.Vector3(), yaw: 0, pitch: 0, target: null, floor: 0, eyeY: EYE, onStairs: false, lastU: 0 },
+      keys: new Set(),
+    };
+    ctxRef.current = ctx;
+    controls.addEventListener('change', () => (ctx.dirty = true));
+
+    const resize = () => {
+      const r = host.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      renderer.setSize(r.width, r.height, false);
+      camera.aspect = r.width / r.height;
+      camera.updateProjectionMatrix();
+      ctx.dirty = true;
+    };
+    const ro = new ResizeObserver(resize);
+    ro.observe(host);
+    resize();
+
+    viewerApi.current = {
+      screenshot: () => {
+        renderer.render(scene, camera);
+        return renderer.domElement.toDataURL('image/png');
+      },
+    };
+
+    // ----- walk input -----
+    const down = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement)?.closest('input,textarea,select')) return;
+      if (modeRef.current !== 'walk') return;
+      const k = e.key.toLowerCase();
+      if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift'].includes(k)) {
+        ctx.keys.add(k);
+        ctx.walk.target = null;
+        e.preventDefault();
+      }
+    };
+    const up = (e: KeyboardEvent) => ctx.keys.delete(e.key.toLowerCase());
+    const blur = () => ctx.keys.clear();
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    window.addEventListener('blur', blur);
+
+    // Look-drag + tap handling on the canvas.
+    let drag: { id: number; x: number; y: number; sx: number; sy: number; t: number } | null = null;
+    const el = renderer.domElement;
+    const raycaster = new THREE.Raycaster();
+    const ndc = (e: PointerEvent) => {
+      const r = el.getBoundingClientRect();
+      return new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    };
+    const onDown = (e: PointerEvent) => {
+      if (drag) return;
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: performance.now() };
+      if (modeRef.current === 'walk') el.setPointerCapture(e.pointerId);
+    };
+    const onMove = (e: PointerEvent) => {
+      if (!drag || drag.id !== e.pointerId || modeRef.current !== 'walk') return;
+      const k = e.pointerType === 'touch' ? 0.006 : 0.004;
+      ctx.walk.yaw -= (e.clientX - drag.x) * k;
+      ctx.walk.pitch = Math.max(-1.2, Math.min(1.2, ctx.walk.pitch - (e.clientY - drag.y) * k));
+      drag.x = e.clientX;
+      drag.y = e.clientY;
+      ctx.dirty = true;
+    };
+    const onUp = (e: PointerEvent) => {
+      if (!drag || drag.id !== e.pointerId) return;
+      const tap = Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 6 && performance.now() - drag.t < 400;
+      drag = null;
+      if (!tap || !ctx.model) return;
+      raycaster.setFromCamera(ndc(e), camera);
+      if (modeRef.current === 'walk') {
+        // Only the storey you stand on (and the one below, for walking down stairs) can be a target.
+        const f = ctx.walk.floor;
+        const hit = raycaster
+          .intersectObjects(ctx.model.floors.filter((m) => m.userData.floor === f), false)
+          .find((h) => h.object.visible);
+        if (hit) ctx.walk.target = new THREE.Vector3(hit.point.x, 0, hit.point.z);
+      } else {
+        const hit = raycaster.intersectObjects(ctx.model.root.children, true).find((h) => h.object.visible);
+        let o: THREE.Object3D | null = hit?.object ?? null;
+        while (o && !o.userData?.kind) o = o.parent;
+        const { select } = useEditor.getState();
+        if (o?.userData.kind === 'furniture') select({ kind: 'furniture', id: o.userData.id });
+        else if (o?.userData.kind === 'wall') select({ kind: 'wall', id: o.userData.id });
+        else if (o?.userData.kind === 'opening') select({ kind: 'opening', id: o.userData.id });
+        else if (o?.userData.kind === 'room') select({ kind: 'room', id: o.userData.id });
+        else select(null);
+      }
+    };
+    el.addEventListener('pointerdown', onDown);
+    el.addEventListener('pointermove', onMove);
+    el.addEventListener('pointerup', onUp);
+    el.addEventListener('pointercancel', () => (drag = null));
+
+    // ----- render loop -----
+    let raf = 0;
+    let last = performance.now();
+    let roomCheck = 0;
+
+    const loop = (now: number) => {
+      raf = requestAnimationFrame(loop);
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      const walking = modeRef.current === 'walk';
+
+      if (walking) {
+        const w = ctx.walk;
+        const kk = ctx.keys;
+        const fwd = (kk.has('w') || kk.has('arrowup') ? 1 : 0) - (kk.has('s') || kk.has('arrowdown') ? 1 : 0) + joystickInput.y;
+        const strafe = (kk.has('d') ? 1 : 0) - (kk.has('a') ? 1 : 0) + joystickInput.x;
+        const turn = (kk.has('arrowleft') ? 1 : 0) - (kk.has('arrowright') ? 1 : 0);
+        w.yaw += turn * dt * 1.8;
+        const speed = kk.has('shift') ? 3.2 : 1.6;
+        const sin = Math.sin(w.yaw);
+        const cos = Math.cos(w.yaw);
+        let mx = (-sin * fwd + cos * strafe) * speed * dt;
+        let mz = (-cos * fwd - sin * strafe) * speed * dt;
+        if (w.target && !fwd && !strafe) {
+          const dx = w.target.x - w.pos.x;
+          const dz = w.target.z - w.pos.z;
+          const d = Math.hypot(dx, dz);
+          if (d < 0.05) w.target = null;
+          else {
+            const step = Math.min(d, 2.4 * dt);
+            mx = (dx / d) * step;
+            mz = (dz / d) * step;
+          }
+        }
+        if (mx || mz || turn) {
+          w.pos.x += mx;
+          w.pos.z += mz;
+          // Collision: push out of walls (two passes for corners).
+          for (let pass = 0; pass < 2; pass++) {
+            for (const s of collRef.current[w.floor] ?? []) {
+              const pr = projectOnSegment({ x: w.pos.x, y: w.pos.z }, s.a, s.b);
+              const min = s.r + RADIUS;
+              if (pr.distance < min) {
+                const nx = pr.distance > 1e-6 ? (w.pos.x - pr.point.x) / pr.distance : 1;
+                const nz = pr.distance > 1e-6 ? (w.pos.z - pr.point.y) / pr.distance : 0;
+                w.pos.x = pr.point.x + nx * min;
+                w.pos.z = pr.point.y + nz * min;
+                if (w.target) w.target = null;
+              }
+            }
+          }
+          ctx.dirty = true;
+        }
+        // Stairs belong to the lower storey: standing on a flight raises the eye along it;
+        // leaving the flight at the top puts you on the next storey.
+        const P = projectRef.current;
+        let fl = w.floor;
+        let st = stairsAt(P.floors[fl], w.pos.x, w.pos.z);
+        if (!st && fl > 0) {
+          const below = stairsAt(P.floors[fl - 1], w.pos.x, w.pos.z);
+          if (below) {
+            fl -= 1;
+            st = below;
+          }
+        }
+        if (st) {
+          w.lastU = st.u;
+        } else if (w.onStairs && w.lastU > 0.85 && fl < P.floors.length - 1) {
+          fl += 1;
+        }
+        w.onStairs = !!st;
+        if (fl !== w.floor) {
+          w.floor = fl;
+          setWalkFloor(fl);
+        }
+        const base = floorElevation(P, w.floor);
+        const targetY = base + (st ? st.u * st.rise : 0) + EYE;
+        w.eyeY += (targetY - w.eyeY) * Math.min(1, dt * 12);
+        if (Math.abs(targetY - w.eyeY) > 0.001) ctx.dirty = true;
+        camera.position.set(w.pos.x, w.eyeY, w.pos.z);
+        camera.rotation.set(w.pitch, w.yaw, 0, 'YXZ');
+        if (now - roomCheck > 250) {
+          roomCheck = now;
+          const r = st ? null : P.floors[w.floor].rooms.find((q) => pointInPolygon({ x: w.pos.x, y: w.pos.z }, q.points));
+          setRoom(st ? 'Treppe' : (r?.name ?? null));
+        }
+      } else {
+        if (ctx.tween) {
+          const t = Math.min(1, (now - ctx.tween.t0) / ctx.tween.dur);
+          const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+          camera.position.lerpVectors(ctx.tween.from[0], ctx.tween.to[0], e);
+          controls.target.lerpVectors(ctx.tween.from[1], ctx.tween.to[1], e);
+          if (t >= 1) ctx.tween = null;
+          ctx.dirty = true;
+        }
+        controls.update();
+      }
+
+      // Dollhouse wall cutting.
+      if (ctx.model) {
+        const wm = wallModeRef.current;
+        const cam = camera.position;
+        const c = ctx.model.center;
+        const horiz = Math.hypot(cam.x - c.x, cam.z - c.z);
+        const steep = Math.atan2(cam.y - c.y, horiz) > 1.2;
+        const active = floorRef.current;
+        for (const s of ctx.model.storeys) {
+          const vis = walking || showAllRef.current || s.index <= active;
+          if (s.group.visible !== vis) {
+            s.group.visible = vis;
+            ctx.dirty = true;
+          }
+        }
+        for (const entry of ctx.model.walls) {
+          let target = entry.wall.height;
+          if (!walking && entry.floor === active) {
+            if (wm === 'low') target = Math.min(target, LOW_CUT);
+            else if (wm === 'auto' && !steep) {
+              let nx = entry.normal.x;
+              let nz = entry.normal.y;
+              if (nx * (entry.mid.x - c.x) + nz * (entry.mid.y - c.z) < 0) {
+                nx = -nx;
+                nz = -nz;
+              }
+              const faces = nx * (cam.x - entry.mid.x) + nz * (cam.z - entry.mid.y) > 0;
+              const front = (entry.mid.x - c.x) * (cam.x - c.x) + (entry.mid.y - c.z) * (cam.z - c.z) > -0.5;
+              if (faces && front) target = AUTO_CUT;
+            }
+          }
+          if (Math.abs(entry.cut - target) > 0.002) {
+            entry.cut += (target - entry.cut) * Math.min(1, dt * 10);
+            if (Math.abs(entry.cut - target) < 0.004) entry.cut = target;
+            applyWallCut(entry, entry.cut);
+            ctx.dirty = true;
+          }
+        }
+      }
+
+      if (ctx.selBox) ctx.selBox.update();
+      if (ctx.dirty || walking) {
+        renderer.render(scene, camera);
+        ctx.dirty = false;
+      }
+    };
+    raf = requestAnimationFrame(loop);
+
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+      window.removeEventListener('keydown', down);
+      window.removeEventListener('keyup', up);
+      window.removeEventListener('blur', blur);
+      controls.dispose();
+      disposeModel(ctx.model);
+      env.dispose();
+      pmrem.dispose();
+      renderer.dispose();
+      renderer.domElement.remove();
+      viewerApi.current = null;
+      ctxRef.current = null;
+    };
+  }, []);
+
+  // ---------- rebuild model on change ----------
+  useEffect(() => {
+    const ctx = ctxRef.current;
+    if (!ctx) return;
+    collRef.current = project.floors.map(collisionSegments);
+    const prevCuts = new Map(ctx.model?.walls.map((w) => [w.wall.id, w.cut]) ?? []);
+    if (ctx.model) {
+      ctx.scene.remove(ctx.model.root);
+      disposeModel(ctx.model);
+    }
+    const model = buildModel(project, dark);
+    for (const e of model.walls) {
+      const c = prevCuts.get(e.wall.id);
+      if (c !== undefined) {
+        e.cut = c;
+        applyWallCut(e, c);
+      }
+    }
+    ctx.model = model;
+    model.ceilings.forEach((c) => (c.visible = modeRef.current === 'walk'));
+    ctx.scene.add(model.root);
+
+    const bg = new THREE.Color(cssVar('--bg', '#fbf9f6'));
+    ctx.scene.background = bg;
+    (ctx.ground.material as THREE.MeshStandardMaterial).color = bg.clone().multiplyScalar(dark ? 1.25 : 0.94);
+    ctx.scene.environmentIntensity = dark ? 0.55 : 0.75;
+
+    // Sun follows the model so the shadow map stays tight.
+    const r = model.radius;
+    ctx.sun.position.set(model.center.x + r * 0.6, r * 1.4 + 6, model.center.z + r * 0.9);
+    ctx.sun.target.position.copy(model.center);
+    const sc = ctx.sun.shadow.camera;
+    sc.left = sc.bottom = -r * 1.1;
+    sc.right = sc.top = r * 1.1;
+    sc.near = 0.5;
+    sc.far = r * 6 + 30;
+    sc.updateProjectionMatrix();
+
+    if (fitPending.current) {
+      fitPending.current = false;
+      flyTo('persp', false);
+    }
+    ctx.dirty = true;
+  }, [project, dark]);
+
+  // ---------- selection outline ----------
+  useEffect(() => {
+    const ctx = ctxRef.current;
+    if (!ctx?.model) return;
+    if (ctx.selBox) {
+      ctx.scene.remove(ctx.selBox);
+      ctx.selBox.dispose();
+      ctx.selBox = null;
+    }
+    if (selection?.kind === 'furniture' && mode === '3d') {
+      const g = ctx.model.furniture.find((f) => f.userData.id === selection.id);
+      if (g) {
+        ctx.selBox = new THREE.BoxHelper(g, cssVar('--select', '#2f6fd6'));
+        ctx.scene.add(ctx.selBox);
+      }
+    }
+    ctx.dirty = true;
+  }, [selection, project, mode]);
+
+  // ---------- mode switch ----------
+  useEffect(() => {
+    const ctx = ctxRef.current;
+    if (!ctx) return;
+    if (mode === 'walk') {
+      ctx.controls.enabled = false;
+      ctx.tween = null;
+      enterFloor(floorRef.current);
+      ctx.walk.pitch = -0.05;
+      ctx.camera.fov = 70;
+      ctx.camera.updateProjectionMatrix();
+      ctx.model?.ceilings.forEach((c) => (c.visible = true));
+      setHintVisible(true);
+      const hide = () => setHintVisible(false);
+      const t = setTimeout(hide, 9000);
+      const el = ctx.renderer.domElement;
+      el.addEventListener('pointerdown', hide, { once: true });
+      window.addEventListener('keydown', hide, { once: true });
+      return () => {
+        clearTimeout(t);
+        el.removeEventListener('pointerdown', hide);
+        window.removeEventListener('keydown', hide);
+      };
+    } else {
+      ctx.controls.enabled = true;
+      ctx.camera.fov = 50;
+      ctx.camera.updateProjectionMatrix();
+      ctx.model?.ceilings.forEach((c) => (c.visible = false));
+      ctx.keys.clear();
+      setRoom(null);
+      flyTo(preset, false);
+    }
+  }, [mode]);
+
+  // Switching storeys in the 3D view re-aims the camera at that storey.
+  const firstFloorRun = useRef(true);
+  useEffect(() => {
+    if (firstFloorRun.current) {
+      firstFloorRun.current = false;
+      return;
+    }
+    if (modeRef.current === '3d') flyTo(preset);
+  }, [floorIndex]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && modeRef.current === 'walk') useEditor.getState().setMode('3d');
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  /** Places the walker in the main room of storey `fi`. */
+  function enterFloor(fi: number) {
+    const ctx = ctxRef.current;
+    if (!ctx) return;
+    const P = projectRef.current;
+    const i = Math.max(0, Math.min(P.floors.length - 1, fi));
+    const s = walkStart(P.floors[i]);
+    ctx.walk.pos.copy(s.pos);
+    ctx.walk.yaw = s.yaw;
+    ctx.walk.target = null;
+    ctx.walk.floor = i;
+    ctx.walk.onStairs = false;
+    ctx.walk.eyeY = floorElevation(P, i) + EYE;
+    setWalkFloor(i);
+    ctx.dirty = true;
+  }
+
+  function flyTo(p: ViewPreset, animate = true) {
+    const ctx = ctxRef.current;
+    if (!ctx?.model) return;
+    setPreset(p);
+    const { center, radius } = ctx.model;
+    const cam = ctx.camera;
+    const dirs: Record<ViewPreset, THREE.Vector3> = {
+      persp: new THREE.Vector3(0.55, 0.95, 1.0),
+      top: new THREE.Vector3(0, 1, 0.001),
+      front: new THREE.Vector3(0, 0.42, 1),
+      side: new THREE.Vector3(1, 0.42, 0),
+    };
+    const dir = dirs[p].normalize();
+    const vfov = (cam.fov * Math.PI) / 180;
+    const hfov = 2 * Math.atan(Math.tan(vfov / 2) * cam.aspect);
+    const fitR = radius * (cam.aspect < 1 ? 1.08 : 0.92);
+    const dist = Math.max(fitR / Math.sin(vfov / 2), fitR / Math.sin(hfov / 2));
+    const target = new THREE.Vector3(center.x, floorElevation(projectRef.current, floorRef.current) + 0.6, center.z);
+    const pos = target.clone().add(dir.multiplyScalar(dist));
+    if (animate) {
+      ctx.tween = { from: [cam.position.clone(), ctx.controls.target.clone()], to: [pos, target], t0: performance.now(), dur: 650 };
+    } else {
+      cam.position.copy(pos);
+      ctx.controls.target.copy(target);
+      ctx.controls.update();
+    }
+    ctx.dirty = true;
+  }
+
+  const walking = mode === 'walk';
+
+  return (
+    <>
+      <div ref={hostRef} className="three-host" />
+      {!walking && (
+        <>
+          <div className="stage-float float-bottom" role="toolbar" aria-label="Kamera">
+            {(
+              [
+                ['persp', 'Perspektive'],
+                ['top', 'Draufsicht'],
+                ['front', 'Vorne'],
+                ['side', 'Seite'],
+              ] as const
+            ).map(([k, l]) => (
+              <button key={k} className="chip" aria-pressed={preset === k} onClick={() => flyTo(k)}>
+                {l}
+              </button>
+            ))}
+            <span className="vsep" />
+            <button
+              className="chip"
+              title="Wanddarstellung wechseln"
+              onClick={() => setWallMode(wallMode === 'auto' ? 'low' : wallMode === 'low' ? 'full' : 'auto')}>
+              <Icon name="layers" size={15} />
+              {wallMode === 'auto' ? 'Puppenhaus' : wallMode === 'low' ? 'Schnitt' : 'Wände voll'}
+            </button>
+            {project.floors.length > 1 && (
+              <button className="chip" aria-pressed={showAll} onClick={() => setShowAll((v) => !v)} title="Obere Etagen ein- oder ausblenden">
+                {showAll ? 'Obere Etagen: an' : 'Obere Etagen: aus'}
+              </button>
+            )}
+          </div>
+        </>
+      )}
+      {walking && (
+        <>
+          {hintVisible && <div className="hint">Ziehen zum Umsehen · WASD oder Joystick · Auf den Boden tippen, um hinzulaufen</div>}
+          {room && <div className="room-toast" aria-live="polite">{room}</div>}
+          <Joystick />
+          <div className="walk-actions">
+            {project.floors.length > 1 && (
+              <>
+                <button className="btn" disabled={walkFloor >= project.floors.length - 1} onClick={() => enterFloor(walkFloor + 1)}>
+                  <Icon name="up" size={16} /> Etage hoch
+                </button>
+                <button className="btn" disabled={walkFloor <= 0} onClick={() => enterFloor(walkFloor - 1)}>
+                  <Icon name="down" size={16} /> Etage runter
+                </button>
+              </>
+            )}
+            <button className="btn primary" onClick={() => useEditor.getState().setMode('3d')}>
+              <Icon name="close" size={16} /> Begehung beenden
+            </button>
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+function disposeModel(m: BuiltModel | null) {
+  if (!m) return;
+  m.root.traverse((o) => {
+    if (o instanceof THREE.Mesh && (o.geometry instanceof THREE.ShapeGeometry || o.geometry instanceof THREE.ExtrudeGeometry)) o.geometry.dispose();
+  });
+}
