@@ -1,6 +1,6 @@
 import { CATALOG, type CatalogItem } from '../model/catalog';
-import { projectBounds, snap, uid } from '../model/geometry';
-import { useEditor } from '../model/store';
+import { SLAB, floorBounds, snap, uid } from '../model/geometry';
+import { activeFloor, useEditor } from '../model/store';
 import { FurnitureSymbol } from './furnitureSymbols';
 import { planViewCenter } from './PlanView';
 
@@ -11,19 +11,24 @@ export function Library({ onPlaced }: { onPlaced?: () => void }) {
   }, {});
 
   const place = (c: CatalogItem) => {
-    const { project, mode, apply, select, showToast } = useEditor.getState();
+    const st = useEditor.getState();
+    const { project, mode, applyFloor, select, showToast } = st;
     if (!project) return;
+    const floor = activeFloor(st);
     let at = mode === 'plan' ? planViewCenter.current : null;
     if (!at) {
-      const b = projectBounds(project);
+      const b = floorBounds(floor);
       at = b ? { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 } : { x: 0, y: 0 };
     }
     const id = uid('f');
-    apply((d) =>
-      void d.furniture.push({ id, type: c.type, name: c.name, x: snap(at.x, 0.05), y: snap(at.y, 0.05), w: c.w, d: c.d, h: c.h, rotation: 0, color: c.color }),
+    const h = c.type === 'stairs' ? floor.height + SLAB : c.h;
+    applyFloor((d) =>
+      void d.furniture.push({ id, type: c.type, name: c.name, x: snap(at.x, 0.05), y: snap(at.y, 0.05), w: c.w, d: c.d, h, rotation: 0, color: c.color }),
     );
     select({ kind: 'furniture', id });
-    showToast(`${c.name} platziert${mode === 'plan' ? ' – jetzt an die richtige Stelle ziehen' : ''}`);
+    if (c.type === 'stairs' && st.floorIndex === project.floors.length - 1)
+      showToast('Treppe platziert – lege darüber eine neue Etage an, damit sie hinaufführt');
+    else showToast(`${c.name} platziert${mode === 'plan' ? ' – jetzt an die richtige Stelle ziehen' : ''}`);
     onPlaced?.();
   };
 

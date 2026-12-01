@@ -125,12 +125,13 @@ export function openingAt(
   p: Vec2,
   kind: OpeningKind,
   width: number,
-  opts: Partial<Pick<Opening, 'height' | 'sill' | 'flip'>> = {},
+  opts: Partial<Pick<Opening, 'height' | 'sill' | 'flip'>> & { tolerance?: number } = {},
 ): Opening | null {
   let best: { w: Wall; t: number; d: number } | null = null;
+  const tol = opts.tolerance ?? 0.15;
   for (const w of walls) {
     const pr = projectOnSegment(p, w.a, w.b);
-    if (pr.distance < 0.15 && (!best || pr.distance < best.d)) best = { w, t: pr.t, d: pr.distance };
+    if (pr.distance < tol && (!best || pr.distance < best.d)) best = { w, t: pr.t, d: pr.distance };
   }
   if (!best) return null;
   return {
@@ -143,4 +144,39 @@ export function openingAt(
     sill: opts.sill ?? (kind === 'door' ? 0 : 0.85),
     flip: opts.flip ?? false,
   };
+}
+
+/**
+ * Cleans up room outlines that come from recognition: vertices closer than `tol` are merged,
+ * everything is snapped to `step`, and duplicate or collinear points are dropped, so that
+ * neighbouring rooms share exact edges (and therefore a single wall).
+ */
+export function cleanupOutlines(polys: Vec2[][], tol = 0.15, step = 0.05): Vec2[][] {
+  const all = polys.flat();
+  const clusters: { sum: Vec2; n: number; c: Vec2 }[] = [];
+  const assign = all.map((p) => {
+    let k = clusters.findIndex((c) => dist(c.c, p) < tol);
+    if (k < 0) {
+      clusters.push({ sum: { x: 0, y: 0 }, n: 0, c: p });
+      k = clusters.length - 1;
+    }
+    const c = clusters[k];
+    c.sum = { x: c.sum.x + p.x, y: c.sum.y + p.y };
+    c.n++;
+    c.c = { x: c.sum.x / c.n, y: c.sum.y / c.n };
+    return k;
+  });
+  const snapped = clusters.map((c) => ({ x: Math.round(c.c.x / step) * step, y: Math.round(c.c.y / step) * step }));
+  let i = 0;
+  return polys
+    .map((poly) => {
+      const pts = poly.map(() => ({ ...snapped[assign[i++]] }));
+      const dedup = pts.filter((p, j) => dist(p, pts[(j + pts.length - 1) % pts.length]) > 1e-6);
+      // drop collinear middle points
+      return dedup.filter((p, j) => {
+        const a = dedup[(j + dedup.length - 1) % dedup.length];
+        const b = dedup[(j + 1) % dedup.length];
+        return Math.abs((p.x - a.x) * (b.y - a.y) - (p.y - a.y) * (b.x - a.x)) > 1e-6;
+      });
+    });
 }

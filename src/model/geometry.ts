@@ -1,4 +1,17 @@
-import type { Opening, Project, Room, Vec2, Wall } from './types';
+import type { Floor, Opening, Project, Room, Vec2, Wall } from './types';
+
+/** Thickness of the slab between two storeys. */
+export const SLAB = 0.2;
+
+/** Height of the finished floor of storey `index` above ground. */
+export function floorElevation(p: Project, index: number) {
+  let e = 0;
+  for (let i = 0; i < index && i < p.floors.length; i++) e += p.floors[i].height + SLAB;
+  return e;
+}
+
+export const projectArea = (p: Project) => p.floors.reduce((s, f) => s + totalArea(f.rooms), 0);
+export const projectRoomCount = (p: Project) => p.floors.reduce((s, f) => s + f.rooms.length, 0);
 
 export const EPS = 1e-6;
 
@@ -90,10 +103,20 @@ export interface Bounds {
 }
 
 export function projectBounds(p: Project): Bounds | null {
+  return boundsOf(p.floors);
+}
+
+export function floorBounds(f: Floor): Bounds | null {
+  return boundsOf([f]);
+}
+
+function boundsOf(floors: Floor[]): Bounds | null {
   const pts: Vec2[] = [];
-  p.walls.forEach((w) => pts.push(w.a, w.b));
-  p.rooms.forEach((r) => pts.push(...r.points));
-  p.furniture.forEach((f) => pts.push({ x: f.x, y: f.y }));
+  for (const f of floors) {
+    f.walls.forEach((w) => pts.push(w.a, w.b));
+    f.rooms.forEach((r) => pts.push(...r.points));
+    f.furniture.forEach((q) => pts.push({ x: q.x, y: q.y }));
+  }
   if (!pts.length) return null;
   return {
     minX: Math.min(...pts.map((q) => q.x)),

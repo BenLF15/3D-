@@ -184,6 +184,27 @@ export function buildFurniture(f: Furniture): THREE.Group {
       g.add(light);
       break;
     }
+    case 'stairs': {
+      // Solid straight flight: first step at the front (+z), climbing toward the back (−z).
+      const n = Math.max(3, Math.round(h / 0.18));
+      const run = d / n;
+      for (let i = 0; i < n; i++) {
+        const rise = (h * (i + 1)) / n;
+        box(g, i % 2 ? color : shade(color, 0.94), w, rise, run + 0.002, 0, 0, hd - run * (i + 0.5), 0.7);
+      }
+      // Handrail on the open side
+      const rail = Math.atan2(h, d);
+      const r = new THREE.Mesh(boxGeo, stdMat('#3b342e', 0.5));
+      r.scale.set(0.04, 0.04, Math.hypot(h, d));
+      r.position.set(hw - 0.03, h / 2 + 0.9, 0);
+      r.rotation.x = rail;
+      g.add(r);
+      for (let i = 0; i <= 3; i++) {
+        const t = i / 3;
+        cyl(g, '#3b342e', 0.012, 0.9, hw - 0.03, h * t, hd - d * t, 0.5);
+      }
+      break;
+    }
     case 'rug': {
       const m = box(g, color, w, 0.012, d, 0, 0, 0, 1);
       m.castShadow = false;

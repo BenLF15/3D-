@@ -2,13 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { centroid, polygonArea, pointInPolygon, projectOnSegment, wallLength, wallSegments } from '../model/geometry';
+import { centroid, floorElevation, polygonArea, pointInPolygon, projectOnSegment, wallLength, wallSegments } from '../model/geometry';
 import { useEditor } from '../model/store';
-import type { Project, Vec2 } from '../model/types';
+import type { Floor, Vec2 } from '../model/types';
 import { applyWallCut, buildModel, type BuiltModel } from '../three/buildModel';
 import { useTheme } from '../theme';
 import { Icon } from './Icon';
 import { Joystick, joystickInput } from './Joystick';
+import { stairsAt } from '../model/stairs';
 
 export type ViewPreset = 'persp' | 'top' | 'front' | 'side';
 export type WallMode = 'auto' | 'full' | 'low';
@@ -32,7 +33,7 @@ interface Ctx {
   selBox: THREE.BoxHelper | null;
   dirty: boolean;
   tween: { from: [THREE.Vector3, THREE.Vector3]; to: [THREE.Vector3, THREE.Vector3]; t0: number; dur: number } | null;
-  walk: { pos: THREE.Vector3; yaw: number; pitch: number; target: THREE.Vector3 | null };
+  walk: { pos: THREE.Vector3; yaw: number; pitch: number; target: THREE.Vector3 | null; floor: number; eyeY: number; onStairs: boolean; lastU: number };
   keys: Set<string>;
 }
 
@@ -42,7 +43,7 @@ function cssVar(name: string, fallback: string) {
 }
 
 /** Wall pieces that block walking (everything except door openings). */
-function collisionSegments(p: Project) {
+function collisionSegments(p: Floor) {
   const out: { a: Vec2; b: Vec2; r: number }[] = [];
   for (const w of p.walls) {
     const L = wallLength(w);
@@ -58,7 +59,7 @@ function collisionSegments(p: Project) {
 }
 
 /** Picks a good starting point for the walkthrough: centre of the living room or largest room. */
-function walkStart(p: Project) {
+function walkStart(p: Floor) {
   const rooms = [...p.rooms].sort((a, b) => polygonArea(b.points) - polygonArea(a.points));
   const r = rooms.find((x) => /wohn/i.test(x.name)) ?? rooms[0];
   if (!r) return { pos: new THREE.Vector3(0, EYE, 0), yaw: 0 };
@@ -87,8 +88,15 @@ export function Viewer3D() {
   modeRef.current = mode;
   const projectRef = useRef(project);
   projectRef.current = project;
-  const collRef = useRef(collisionSegments(project));
+  const collRef = useRef(project.floors.map(collisionSegments));
   const fitPending = useRef(true);
+  const floorIndex = useEditor((s) => s.floorIndex);
+  const floorRef = useRef(floorIndex);
+  floorRef.current = floorIndex;
+  const [showAll, setShowAll] = useState(false);
+  const showAllRef = useRef(showAll);
+  showAllRef.current = showAll;
+  const [walkFloor, setWalkFloor] = useState(0);
 
   // ---------- one-time setup ----------
   useEffect(() => {
@@ -148,7 +156,7 @@ export function Viewer3D() {
       selBox: null,
       dirty: true,
       tween: null,
-      walk: { pos: new THREE.Vector3(), yaw: 0, pitch: 0, target: null },
+      walk: { pos: new THREE.Vector3(), yaw: 0, pitch: 0, target: null, floor: 0, eyeY: EYE, onStairs: false, lastU: 0 },
       keys: new Set(),
     };
     ctxRef.current = ctx;
@@ -219,8 +227,12 @@ export function Viewer3D() {
       if (!tap || !ctx.model) return;
       raycaster.setFromCamera(ndc(e), camera);
       if (modeRef.current === 'walk') {
-        const hit = raycaster.intersectObjects(ctx.model.floors, false)[0];
-        if (hit) ctx.walk.target = new THREE.Vector3(hit.point.x, EYE, hit.point.z);
+        // Only the storey you stand on (and the one below, for walking down stairs) can be a target.
+        const f = ctx.walk.floor;
+        const hit = raycaster
+          .intersectObjects(ctx.model.floors.filter((m) => m.userData.floor === f), false)
+          .find((h) => h.object.visible);
+        if (hit) ctx.walk.target = new THREE.Vector3(hit.point.x, 0, hit.point.z);
       } else {
         const hit = raycaster.intersectObjects(ctx.model.root.children, true).find((h) => h.object.visible);
         let o: THREE.Object3D | null = hit?.object ?? null;
@@ -277,7 +289,7 @@ export function Viewer3D() {
           w.pos.z += mz;
           // Collision: push out of walls (two passes for corners).
           for (let pass = 0; pass < 2; pass++) {
-            for (const s of collRef.current) {
+            for (const s of collRef.current[w.floor] ?? []) {
               const pr = projectOnSegment({ x: w.pos.x, y: w.pos.z }, s.a, s.b);
               const min = s.r + RADIUS;
               if (pr.distance < min) {
@@ -291,12 +303,38 @@ export function Viewer3D() {
           }
           ctx.dirty = true;
         }
-        camera.position.copy(w.pos);
+        // Stairs belong to the lower storey: standing on a flight raises the eye along it;
+        // leaving the flight at the top puts you on the next storey.
+        const P = projectRef.current;
+        let fl = w.floor;
+        let st = stairsAt(P.floors[fl], w.pos.x, w.pos.z);
+        if (!st && fl > 0) {
+          const below = stairsAt(P.floors[fl - 1], w.pos.x, w.pos.z);
+          if (below) {
+            fl -= 1;
+            st = below;
+          }
+        }
+        if (st) {
+          w.lastU = st.u;
+        } else if (w.onStairs && w.lastU > 0.85 && fl < P.floors.length - 1) {
+          fl += 1;
+        }
+        w.onStairs = !!st;
+        if (fl !== w.floor) {
+          w.floor = fl;
+          setWalkFloor(fl);
+        }
+        const base = floorElevation(P, w.floor);
+        const targetY = base + (st ? st.u * st.rise : 0) + EYE;
+        w.eyeY += (targetY - w.eyeY) * Math.min(1, dt * 12);
+        if (Math.abs(targetY - w.eyeY) > 0.001) ctx.dirty = true;
+        camera.position.set(w.pos.x, w.eyeY, w.pos.z);
         camera.rotation.set(w.pitch, w.yaw, 0, 'YXZ');
         if (now - roomCheck > 250) {
           roomCheck = now;
-          const r = projectRef.current.rooms.find((q) => pointInPolygon({ x: w.pos.x, y: w.pos.z }, q.points));
-          setRoom(r?.name ?? null);
+          const r = st ? null : P.floors[w.floor].rooms.find((q) => pointInPolygon({ x: w.pos.x, y: w.pos.z }, q.points));
+          setRoom(st ? 'Treppe' : (r?.name ?? null));
         }
       } else {
         if (ctx.tween) {
@@ -317,9 +355,17 @@ export function Viewer3D() {
         const c = ctx.model.center;
         const horiz = Math.hypot(cam.x - c.x, cam.z - c.z);
         const steep = Math.atan2(cam.y - c.y, horiz) > 1.2;
+        const active = floorRef.current;
+        for (const s of ctx.model.storeys) {
+          const vis = walking || showAllRef.current || s.index <= active;
+          if (s.group.visible !== vis) {
+            s.group.visible = vis;
+            ctx.dirty = true;
+          }
+        }
         for (const entry of ctx.model.walls) {
           let target = entry.wall.height;
-          if (!walking) {
+          if (!walking && entry.floor === active) {
             if (wm === 'low') target = Math.min(target, LOW_CUT);
             else if (wm === 'auto' && !steep) {
               let nx = entry.normal.x;
@@ -371,7 +417,7 @@ export function Viewer3D() {
   useEffect(() => {
     const ctx = ctxRef.current;
     if (!ctx) return;
-    collRef.current = collisionSegments(project);
+    collRef.current = project.floors.map(collisionSegments);
     const prevCuts = new Map(ctx.model?.walls.map((w) => [w.wall.id, w.cut]) ?? []);
     if (ctx.model) {
       ctx.scene.remove(ctx.model.root);
@@ -438,11 +484,8 @@ export function Viewer3D() {
     if (mode === 'walk') {
       ctx.controls.enabled = false;
       ctx.tween = null;
-      const s = walkStart(projectRef.current);
-      ctx.walk.pos.copy(s.pos);
-      ctx.walk.yaw = s.yaw;
+      enterFloor(floorRef.current);
       ctx.walk.pitch = -0.05;
-      ctx.walk.target = null;
       ctx.camera.fov = 70;
       ctx.camera.updateProjectionMatrix();
       ctx.model?.ceilings.forEach((c) => (c.visible = true));
@@ -468,6 +511,16 @@ export function Viewer3D() {
     }
   }, [mode]);
 
+  // Switching storeys in the 3D view re-aims the camera at that storey.
+  const firstFloorRun = useRef(true);
+  useEffect(() => {
+    if (firstFloorRun.current) {
+      firstFloorRun.current = false;
+      return;
+    }
+    if (modeRef.current === '3d') flyTo(preset);
+  }, [floorIndex]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && modeRef.current === 'walk') useEditor.getState().setMode('3d');
@@ -475,6 +528,23 @@ export function Viewer3D() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+
+  /** Places the walker in the main room of storey `fi`. */
+  function enterFloor(fi: number) {
+    const ctx = ctxRef.current;
+    if (!ctx) return;
+    const P = projectRef.current;
+    const i = Math.max(0, Math.min(P.floors.length - 1, fi));
+    const s = walkStart(P.floors[i]);
+    ctx.walk.pos.copy(s.pos);
+    ctx.walk.yaw = s.yaw;
+    ctx.walk.target = null;
+    ctx.walk.floor = i;
+    ctx.walk.onStairs = false;
+    ctx.walk.eyeY = floorElevation(P, i) + EYE;
+    setWalkFloor(i);
+    ctx.dirty = true;
+  }
 
   function flyTo(p: ViewPreset, animate = true) {
     const ctx = ctxRef.current;
@@ -493,7 +563,7 @@ export function Viewer3D() {
     const hfov = 2 * Math.atan(Math.tan(vfov / 2) * cam.aspect);
     const fitR = radius * (cam.aspect < 1 ? 1.08 : 0.92);
     const dist = Math.max(fitR / Math.sin(vfov / 2), fitR / Math.sin(hfov / 2));
-    const target = new THREE.Vector3(center.x, 0.6, center.z);
+    const target = new THREE.Vector3(center.x, floorElevation(projectRef.current, floorRef.current) + 0.6, center.z);
     const pos = target.clone().add(dir.multiplyScalar(dist));
     if (animate) {
       ctx.tween = { from: [cam.position.clone(), ctx.controls.target.clone()], to: [pos, target], t0: performance.now(), dur: 650 };
@@ -533,6 +603,11 @@ export function Viewer3D() {
               <Icon name="layers" size={15} />
               {wallMode === 'auto' ? 'Puppenhaus' : wallMode === 'low' ? 'Schnitt' : 'Wände voll'}
             </button>
+            {project.floors.length > 1 && (
+              <button className="chip" aria-pressed={showAll} onClick={() => setShowAll((v) => !v)} title="Obere Etagen ein- oder ausblenden">
+                {showAll ? 'Obere Etagen: an' : 'Obere Etagen: aus'}
+              </button>
+            )}
           </div>
         </>
       )}
@@ -542,6 +617,16 @@ export function Viewer3D() {
           {room && <div className="room-toast" aria-live="polite">{room}</div>}
           <Joystick />
           <div className="walk-actions">
+            {project.floors.length > 1 && (
+              <>
+                <button className="btn" disabled={walkFloor >= project.floors.length - 1} onClick={() => enterFloor(walkFloor + 1)}>
+                  <Icon name="up" size={16} /> Etage hoch
+                </button>
+                <button className="btn" disabled={walkFloor <= 0} onClick={() => enterFloor(walkFloor - 1)}>
+                  <Icon name="down" size={16} /> Etage runter
+                </button>
+              </>
+            )}
             <button className="btn primary" onClick={() => useEditor.getState().setMode('3d')}>
               <Icon name="close" size={16} /> Begehung beenden
             </button>
@@ -555,6 +640,6 @@ export function Viewer3D() {
 function disposeModel(m: BuiltModel | null) {
   if (!m) return;
   m.root.traverse((o) => {
-    if (o instanceof THREE.Mesh && o.geometry instanceof THREE.ShapeGeometry) o.geometry.dispose();
+    if (o instanceof THREE.Mesh && (o.geometry instanceof THREE.ShapeGeometry || o.geometry instanceof THREE.ExtrudeGeometry)) o.geometry.dispose();
   });
 }

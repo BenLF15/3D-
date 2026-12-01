@@ -1,4 +1,4 @@
-import type { Project } from './types';
+import type { Floor, Project } from './types';
 import { sampleProject } from './sample';
 
 const INDEX_KEY = 'hs3d.index.v1';
@@ -55,7 +55,8 @@ export function loadAll(): Project[] {
   let ids = readIndex();
   if (ids == null) {
     // First visit: seed the sample apartment.
-    const s = sampleProject();
+    // A fixed id lets synced devices treat their first-visit samples as the same project.
+    const s = { ...sampleProject(), id: 'beispielwohnung', createdAt: 0, updatedAt: 1 };
     saveProject(s);
     ids = [s.id];
   }
@@ -89,29 +90,67 @@ export function saveProject(p: Project): boolean {
   return ok;
 }
 
-export function deleteProject(id: string) {
+const TOMBSTONES_KEY = 'hs3d.deleted.v1';
+
+/** Deleted project ids with deletion time, so sync can remove them on other devices too. */
+export function readTombstones(): Record<string, number> {
+  try {
+    const v = JSON.parse(safeGet(TOMBSTONES_KEY) ?? '{}');
+    return v && typeof v === 'object' ? v : {};
+  } catch {
+    return {};
+  }
+}
+
+export function writeTombstones(t: Record<string, number>) {
+  safeSet(TOMBSTONES_KEY, JSON.stringify(t));
+}
+
+export function deleteProject(id: string, record = true) {
   memory.delete(id);
   safeRemove(PROJECT_KEY(id));
   writeIndex((readIndex() ?? []).filter((x) => x !== id));
+  if (record) writeTombstones({ ...readTombstones(), [id]: Date.now() });
 }
 
-/** Validates and fills in defaults for imported or stored project data. */
+/** Listeners notified whenever projects change outside the editor (e.g. after a sync). */
+export const storageEvents = new EventTarget();
+
+function normalizeFloor(raw: Partial<Floor> & Record<string, unknown>, i: number, defaultHeight: number): Floor {
+  if (!Array.isArray(raw.walls) || !Array.isArray(raw.rooms)) throw new Error('Die Datei enthält keine Wände oder Räume.');
+  const f: Floor = {
+    id: typeof raw.id === 'string' ? raw.id : `fl${i}${Date.now().toString(36)}`,
+    name: typeof raw.name === 'string' && raw.name.trim() ? raw.name : i === 0 ? 'Erdgeschoss' : `${i}. Obergeschoss`,
+    height: typeof raw.height === 'number' && raw.height > 1 ? raw.height : defaultHeight,
+    walls: raw.walls,
+    openings: Array.isArray(raw.openings) ? raw.openings : [],
+    rooms: raw.rooms,
+    furniture: Array.isArray(raw.furniture) ? raw.furniture : [],
+  };
+  if (raw.underlay) f.underlay = raw.underlay;
+  return f;
+}
+
+/** Validates and fills in defaults for imported or stored project data (also upgrades single-floor files). */
 export function normalizeProject(raw: unknown): Project {
   if (!raw || typeof raw !== 'object') throw new Error('Keine gültige Projektdatei.');
-  const r = raw as Partial<Project>;
-  if (!Array.isArray(r.walls) || !Array.isArray(r.rooms)) throw new Error('Die Datei enthält keine Wände oder Räume.');
+  const r = raw as Partial<Project> & Record<string, unknown>;
   const now = Date.now();
+  const settings = { wallHeight: 2.6, wallThickness: 0.12, grid: 0.25, showDimensions: true, ...(r.settings ?? {}) };
+  let floors: Floor[];
+  if (Array.isArray(r.floors) && r.floors.length) {
+    floors = r.floors.map((f, i) => normalizeFloor(f as Floor & Record<string, unknown>, i, settings.wallHeight));
+  } else {
+    // Version 1 files kept walls/rooms at the top level.
+    floors = [normalizeFloor({ ...(r as Record<string, unknown>), id: undefined, name: 'Erdgeschoss', height: undefined }, 0, settings.wallHeight)];
+  }
   return {
     id: typeof r.id === 'string' ? r.id : `p${now.toString(36)}`,
     name: typeof r.name === 'string' && r.name.trim() ? r.name : 'Importiertes Projekt',
     createdAt: r.createdAt ?? now,
     updatedAt: r.updatedAt ?? now,
-    settings: { wallHeight: 2.6, wallThickness: 0.12, grid: 0.25, showDimensions: true, ...(r.settings ?? {}) },
-    walls: r.walls,
-    openings: Array.isArray(r.openings) ? r.openings : [],
-    rooms: r.rooms,
-    furniture: Array.isArray(r.furniture) ? r.furniture : [],
-    underlay: r.underlay,
+    settings,
+    floors,
   };
 }
 

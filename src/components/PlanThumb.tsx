@@ -1,9 +1,10 @@
-import { centroid, polygonArea, projectBounds } from '../model/geometry';
+import { centroid, floorBounds, polygonArea } from '../model/geometry';
 import type { Project } from '../model/types';
 
 /** Static, labelled floor plan preview used on project cards. */
 export function PlanThumb({ project }: { project: Project }) {
-  const b = projectBounds(project);
+  const floor = project.floors[0];
+  const b = floorBounds(floor);
   if (!b) {
     return (
       <svg viewBox="0 0 160 100" role="img" aria-label="Leerer Grundriss">
@@ -17,13 +18,13 @@ export function PlanThumb({ project }: { project: Project }) {
   const fs = Math.max(w, h) / 30;
   return (
     <svg viewBox={`${b.minX - pad} ${b.minY - pad} ${w} ${h}`} role="img" aria-label={`Grundriss ${project.name}`}>
-      {project.rooms.map((r) => (
+      {floor.rooms.map((r) => (
         <polygon key={r.id} points={r.points.map((p) => `${p.x},${p.y}`).join(' ')} fill={r.color} />
       ))}
-      {project.walls.map((wl) => (
+      {floor.walls.map((wl) => (
         <line key={wl.id} x1={wl.a.x} y1={wl.a.y} x2={wl.b.x} y2={wl.b.y} stroke="#2b2724" strokeWidth={Math.max(wl.thickness, 0.1)} strokeLinecap="square" />
       ))}
-      {project.rooms.map((r) => {
+      {floor.rooms.map((r) => {
         if (polygonArea(r.points) < 3) return null;
         const c = centroid(r.points);
         return (

@@ -123,6 +123,22 @@ export function FurnitureSymbol({ type, w, d, color }: { type: FurnitureType; w:
           <circle r={Math.min(w, d) / 6} fill={color} />
         </g>
       );
+    case 'stairs': {
+      // Bottom step at the front (+y), climbing toward the back (−y); arrow shows the way up.
+      const steps = Math.max(4, Math.round(d / 0.27));
+      const run = d / steps;
+      return (
+        <g>
+          <rect x={x} y={y} width={w} height={d} fill={color} opacity={0.85} stroke={stroke} strokeWidth={1.2} vectorEffect="non-scaling-stroke" />
+          {Array.from({ length: steps - 1 }, (_, i) => (
+            <line key={i} x1={x} y1={y + run * (i + 1)} x2={-x} y2={y + run * (i + 1)} {...sw} />
+          ))}
+          <line x1={0} y1={-y - run / 2} x2={0} y2={y + run} stroke={stroke} strokeWidth={1.6} vectorEffect="non-scaling-stroke" />
+          <path d={`M ${-w * 0.18} ${y + run + w * 0.2} L 0 ${y + run} L ${w * 0.18} ${y + run + w * 0.2}`} {...sw} strokeWidth={1.6} />
+          <circle cx={0} cy={-y - run / 2} r={Math.min(0.06, w * 0.08)} fill={stroke} />
+        </g>
+      );
+    }
     case 'rug':
       return <rect x={x} y={y} width={w} height={d} rx={0.05} fill={color} opacity={0.8} stroke={stroke} strokeWidth={1} strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />;
     default:

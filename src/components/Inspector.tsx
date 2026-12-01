@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { FLOOR_LABELS, ROOM_COLORS, ROOM_PRESETS } from '../model/catalog';
 import { clampOpening, formatArea, polygonArea, totalArea, uid, wallLength } from '../model/geometry';
-import { useEditor } from '../model/store';
-import type { FloorMaterial, Project, Room } from '../model/types';
+import { useEditor, useFloor } from '../model/store';
+import type { Floor, FloorMaterial, Project, Room } from '../model/types';
 import { Icon } from './Icon';
 
 function NumberField({
@@ -80,11 +80,12 @@ function Toggle({ label, value, onChange }: { label: string; value: boolean; onC
 
 export function Inspector({ isMobile }: { isMobile: boolean }) {
   const project = useEditor((s) => s.project)!;
+  const floor = useFloor();
   const selection = useEditor((s) => s.selection);
-  const { apply, deleteSelection, select } = useEditor.getState();
+  const { applyFloor: apply, deleteSelection, select } = useEditor.getState();
 
   if (selection?.kind === 'wall') {
-    const w = project.walls.find((x) => x.id === selection.id);
+    const w = floor.walls.find((x) => x.id === selection.id);
     if (w) {
       const L = wallLength(w);
       const setLen = (nl: number) =>
@@ -94,7 +95,7 @@ export function Inspector({ isMobile }: { isMobile: boolean }) {
           const dy = (ww.b.y - ww.a.y) / L;
           ww.b = { x: ww.a.x + dx * nl, y: ww.a.y + dy * nl };
         });
-      const ops = project.openings.filter((o) => o.wallId === w.id);
+      const ops = floor.openings.filter((o) => o.wallId === w.id);
       return (
         <>
           <div className="eyebrow">Wand</div>
@@ -108,10 +109,10 @@ export function Inspector({ isMobile }: { isMobile: boolean }) {
           <div className="section">
             <h4 className="eyebrow">Öffnungen ({ops.length})</h4>
             <div className="row-actions">
-              <button className="btn sm" onClick={() => addOpening(project, w.id, 'door')}>
+              <button className="btn sm" onClick={() => addOpening(floor, w.id, 'door')}>
                 <Icon name="door" size={16} /> Tür
               </button>
-              <button className="btn sm" onClick={() => addOpening(project, w.id, 'window')}>
+              <button className="btn sm" onClick={() => addOpening(floor, w.id, 'window')}>
                 <Icon name="window" size={16} /> Fenster
               </button>
             </div>
@@ -127,8 +128,8 @@ export function Inspector({ isMobile }: { isMobile: boolean }) {
   }
 
   if (selection?.kind === 'opening') {
-    const o = project.openings.find((x) => x.id === selection.id);
-    const w = o && project.walls.find((x) => x.id === o.wallId);
+    const o = floor.openings.find((x) => x.id === selection.id);
+    const w = o && floor.walls.find((x) => x.id === o.wallId);
     if (o && w) {
       const upd = (patch: Partial<typeof o>) =>
         apply((d) => {
@@ -167,7 +168,7 @@ export function Inspector({ isMobile }: { isMobile: boolean }) {
   }
 
   if (selection?.kind === 'room') {
-    const r = project.rooms.find((x) => x.id === selection.id);
+    const r = floor.rooms.find((x) => x.id === selection.id);
     if (r) {
       const upd = (fn: (rr: Room) => void) => apply((d) => fn(d.rooms.find((x) => x.id === r.id)!));
       return (
@@ -177,7 +178,7 @@ export function Inspector({ isMobile }: { isMobile: boolean }) {
           <div className="section">
             <label className="field" style={{ display: 'block' }}>
               <span className="sr-only">Name</span>
-              <input className="text-input" value={r.name} onChange={(e) => useEditor.getState().mutate((d) => void (d.rooms.find((x) => x.id === r.id)!.name = e.target.value))} onFocus={() => useEditor.getState().checkpoint()} aria-label="Raumname" />
+              <input className="text-input" value={r.name} onChange={(e) => useEditor.getState().mutateFloor((d) => void (d.rooms.find((x) => x.id === r.id)!.name = e.target.value))} onFocus={() => useEditor.getState().checkpoint()} aria-label="Raumname" />
             </label>
             <div className="chips-wrap" style={{ marginTop: 10 }}>
               {ROOM_PRESETS.slice(0, 8).map((n) => (
@@ -227,7 +228,7 @@ export function Inspector({ isMobile }: { isMobile: boolean }) {
   }
 
   if (selection?.kind === 'furniture') {
-    const f = project.furniture.find((x) => x.id === selection.id);
+    const f = floor.furniture.find((x) => x.id === selection.id);
     if (f) {
       const upd = (patch: Partial<typeof f>) => apply((d) => void Object.assign(d.furniture.find((x) => x.id === f.id)!, patch));
       return (
@@ -275,22 +276,23 @@ export function Inspector({ isMobile }: { isMobile: boolean }) {
     }
   }
 
-  return <ProjectSettings project={project} isMobile={isMobile} />;
+  return <ProjectSettings project={project} floor={floor} isMobile={isMobile} />;
 }
 
-function addOpening(project: Project, wallId: string, kind: 'door' | 'window') {
-  const w = project.walls.find((x) => x.id === wallId)!;
+function addOpening(floor: Floor, wallId: string, kind: 'door' | 'window') {
+  const w = floor.walls.find((x) => x.id === wallId)!;
   const id = uid('o');
   const o = clampOpening(
     { id, wallId, kind, offset: wallLength(w) / 2, width: kind === 'door' ? 0.9 : 1.2, height: kind === 'door' ? 2.05 : 1.35, sill: kind === 'door' ? 0 : 0.85, flip: false },
     w,
   );
-  useEditor.getState().apply((d) => void d.openings.push(o));
+  useEditor.getState().applyFloor((d) => void d.openings.push(o));
   useEditor.getState().select({ kind: 'opening', id });
 }
 
-function ProjectSettings({ project, isMobile }: { project: Project; isMobile: boolean }) {
-  const { apply, showToast } = useEditor.getState();
+function ProjectSettings({ project, floor, isMobile }: { project: Project; floor: Floor; isMobile: boolean }) {
+  const { apply, applyFloor, showToast } = useEditor.getState();
+  const floorIndex = useEditor((st) => st.floorIndex);
   const s = project.settings;
   const set = (patch: Partial<typeof s>) => apply((d) => void Object.assign(d.settings, patch));
   const fileRef = useRef<HTMLInputElement>(null);
@@ -302,7 +304,7 @@ function ProjectSettings({ project, isMobile }: { project: Project; isMobile: bo
     }
     const reader = new FileReader();
     reader.onload = () => {
-      apply((d) => {
+      applyFloor((d) => {
         d.underlay = { src: String(reader.result), x: 0, y: 0, width: 12, opacity: 0.5 };
       });
       showToast('Vorlage eingeblendet – Breite anpassen, bis die Maße passen');
@@ -312,20 +314,20 @@ function ProjectSettings({ project, isMobile }: { project: Project; isMobile: bo
 
   return (
     <>
-      <div className="eyebrow">Projekt</div>
-      <h3 className="panel-title">Übersicht</h3>
+      <div className="eyebrow">Etage {floorIndex + 1} von {project.floors.length}</div>
+      <h3 className="panel-title">{floor.name}</h3>
       <div className="section">
         <div className="stats">
           <div className="stat">
-            <b>{project.rooms.length}</b>
+            <b>{floor.rooms.length}</b>
             <small>Räume</small>
           </div>
           <div className="stat">
-            <b>{totalArea(project.rooms).toFixed(1).replace('.', ',')}</b>
+            <b>{totalArea(floor.rooms).toFixed(1).replace('.', ',')}</b>
             <small>m²</small>
           </div>
           <div className="stat">
-            <b>{project.furniture.length}</b>
+            <b>{floor.furniture.length}</b>
             <small>Möbel</small>
           </div>
         </div>
@@ -334,18 +336,35 @@ function ProjectSettings({ project, isMobile }: { project: Project; isMobile: bo
         </p>
       </div>
       <div className="section">
-        <h4 className="eyebrow">Standardmaße für neue Wände</h4>
-        <NumberField label="Wandhöhe" value={s.wallHeight} min={1.8} max={6} onCommit={(v) => set({ wallHeight: v })} />
-        <NumberField label="Wandstärke" value={s.wallThickness} min={0.04} max={0.8} onCommit={(v) => set({ wallThickness: v })} />
-        <button
-          className="btn sm"
-          onClick={() =>
-            apply((d) => {
-              d.walls.forEach((w) => (w.height = d.settings.wallHeight));
+        <h4 className="eyebrow">Etage</h4>
+        <label className="field" style={{ display: 'block' }}>
+          <span className="sr-only">Name der Etage</span>
+          <input
+            className="text-input"
+            aria-label="Name der Etage"
+            value={floor.name}
+            onFocus={() => useEditor.getState().checkpoint()}
+            onChange={(e) => useEditor.getState().mutateFloor((d) => void (d.name = e.target.value))}
+          />
+        </label>
+        <NumberField
+          label="Raumhöhe"
+          value={floor.height}
+          min={1.8}
+          max={6}
+          onCommit={(v) =>
+            applyFloor((d) => {
+              d.height = v;
+              d.walls.forEach((w) => (w.height = v));
+              d.furniture.forEach((f) => f.type === 'stairs' && (f.h = v + 0.2));
             })
-          }>
-          Höhe auf alle Wände anwenden
-        </button>
+          }
+        />
+        <p className="muted">Gilt für alle Wände dieser Etage. Treppen passen ihre Höhe automatisch an.</p>
+      </div>
+      <div className="section">
+        <h4 className="eyebrow">Neue Wände</h4>
+        <NumberField label="Wandstärke" value={s.wallThickness} min={0.04} max={0.8} onCommit={(v) => set({ wallThickness: v })} />
       </div>
       <div className="section">
         <h4 className="eyebrow">Anzeige</h4>
@@ -364,13 +383,13 @@ function ProjectSettings({ project, isMobile }: { project: Project; isMobile: bo
       <div className="section">
         <h4 className="eyebrow">Grundriss-Vorlage</h4>
         <p className="muted">Foto, Scan oder Exposé einblenden und darüber nachzeichnen.</p>
-        {project.underlay ? (
+        {floor.underlay ? (
           <>
-            <NumberField label="Bildbreite" value={project.underlay.width} min={1} max={100} onCommit={(v) => apply((d) => void (d.underlay!.width = v))} />
-            <NumberField label="Versatz X" value={project.underlay.x} min={-100} max={100} onCommit={(v) => apply((d) => void (d.underlay!.x = v))} />
-            <NumberField label="Versatz Y" value={project.underlay.y} min={-100} max={100} onCommit={(v) => apply((d) => void (d.underlay!.y = v))} />
-            <NumberField label="Deckkraft" value={project.underlay.opacity * 100} unit="%" min={5} max={100} step={5} digits={0} onCommit={(v) => apply((d) => void (d.underlay!.opacity = v / 100))} />
-            <button className="btn sm danger" onClick={() => apply((d) => void delete d.underlay)}>
+            <NumberField label="Bildbreite" value={floor.underlay.width} min={1} max={100} onCommit={(v) => applyFloor((d) => void (d.underlay!.width = v))} />
+            <NumberField label="Versatz X" value={floor.underlay.x} min={-100} max={100} onCommit={(v) => applyFloor((d) => void (d.underlay!.x = v))} />
+            <NumberField label="Versatz Y" value={floor.underlay.y} min={-100} max={100} onCommit={(v) => applyFloor((d) => void (d.underlay!.y = v))} />
+            <NumberField label="Deckkraft" value={floor.underlay.opacity * 100} unit="%" min={5} max={100} step={5} digits={0} onCommit={(v) => applyFloor((d) => void (d.underlay!.opacity = v / 100))} />
+            <button className="btn sm danger" onClick={() => applyFloor((d) => void delete d.underlay)}>
               <Icon name="trash" size={16} /> Vorlage entfernen
             </button>
           </>

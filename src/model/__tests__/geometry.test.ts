@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { openingAt, uncoveredParts, wallsForRoom, wallsFromRooms } from '../build';
-import { centroid, clampOpening, polygonArea, pointInPolygon, wallSegments } from '../geometry';
-import { sampleProject } from '../sample';
+import { SLAB, centroid, clampOpening, floorElevation, polygonArea, pointInPolygon, wallSegments } from '../geometry';
+import { sampleHouse, sampleProject } from '../sample';
+import { stairsAt } from '../stairs';
 import { normalizeProject } from '../storage';
 import type { Room, Wall } from '../types';
 
@@ -82,10 +83,37 @@ describe('wall generation', () => {
 
 describe('sample project', () => {
   it('has every opening attached to an existing wall', () => {
-    const p = sampleProject();
+    const p = sampleProject().floors[0];
     expect(p.rooms.length).toBe(6);
     expect(p.openings.length).toBe(13);
     for (const o of p.openings) expect(p.walls.some((w) => w.id === o.wallId)).toBe(true);
+  });
+
+  it('builds a two-storey house whose openings all sit on walls', () => {
+    const h = sampleHouse();
+    expect(h.floors).toHaveLength(2);
+    expect(floorElevation(h, 1)).toBeCloseTo(h.floors[0].height + SLAB);
+    for (const f of h.floors) for (const o of f.openings) expect(f.walls.some((w) => w.id === o.wallId)).toBe(true);
+    expect(h.floors[0].furniture.some((f) => f.type === 'stairs')).toBe(true);
+  });
+
+  it('reports progress along the staircase from bottom to top', () => {
+    const eg = sampleHouse().floors[0];
+    const s = eg.furniture.find((f) => f.type === 'stairs')!;
+    // rotation 180: the first step is at the top edge (small y), the flight climbs toward +y
+    const bottom = stairsAt(eg, s.x, s.y - s.d / 2 + 0.05)!;
+    const top = stairsAt(eg, s.x, s.y + s.d / 2 - 0.05)!;
+    expect(bottom.u).toBeLessThan(0.05);
+    expect(top.u).toBeGreaterThan(0.95);
+    expect(stairsAt(eg, s.x + 2, s.y)).toBeNull();
+  });
+
+  it('upgrades single-floor files from version 1', () => {
+    const legacy = { id: 'x', name: 'Alt', walls: [wall([0, 0], [4, 0])], rooms: [room(rect(0, 0, 4, 3))], openings: [], furniture: [] };
+    const p = normalizeProject(legacy);
+    expect(p.floors).toHaveLength(1);
+    expect(p.floors[0].walls).toHaveLength(1);
+    expect(p.floors[0].name).toBe('Erdgeschoss');
   });
 
   it('survives a JSON round trip', () => {

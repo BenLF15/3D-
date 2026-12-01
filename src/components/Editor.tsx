@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { formatArea, totalArea, uid } from '../model/geometry';
-import { loadProject, exportJSON, downloadFile } from '../model/storage';
-import { useEditor, type Mode, type Tool } from '../model/store';
+import { formatArea, projectArea, projectRoomCount, uid } from '../model/geometry';
+import { loadProject, exportJSON, downloadFile, storageEvents } from '../model/storage';
+import { activeFloor, useEditor, type Mode, type Tool } from '../model/store';
 import { navigate } from '../router';
 import { useTheme } from '../theme';
+import { FloorBar } from './FloorBar';
 import { Icon } from './Icon';
 import { Inspector } from './Inspector';
+import { AiPanel } from './AiPanel';
+import { openSettings } from './Settings';
 import { Library } from './Library';
 import { PlanView } from './PlanView';
 import { Viewer3D, viewerApi } from './Viewer3D';
@@ -32,7 +35,7 @@ const TOOLS: { id: Tool; label: string; icon: string; key: string; mobile: boole
 ];
 
 type Sheet = 'closed' | 'peek' | 'full';
-type Tab = 'props' | 'lib';
+type Tab = 'props' | 'lib' | 'ai';
 
 function ModeSwitch() {
   const mode = useEditor((s) => s.mode);
@@ -63,7 +66,7 @@ export function Editor({ id }: { id: string }) {
   const canUndo = useEditor((s) => s.past.length > 0);
   const canRedo = useEditor((s) => s.future.length > 0);
   const toast = useEditor((s) => s.toast);
-  const { load, close, undo, redo, setTool, setMode, select, apply, deleteSelection, mutate, checkpoint, showToast } = useEditor.getState();
+  const { load, close, undo, redo, setTool, setMode, select, applyFloor, deleteSelection, mutate, checkpoint, showToast } = useEditor.getState();
   const isMobile = useIsMobile();
   const [missing, setMissing] = useState(false);
   const [panelOpen, setPanelOpen] = useState(true);
@@ -79,8 +82,36 @@ export function Editor({ id }: { id: string }) {
     const p = loadProject(id);
     if (p) load(p);
     else setMissing(true);
+    try {
+      if (sessionStorage.getItem('hs3d.openAi') === id) {
+        sessionStorage.removeItem('hs3d.openAi');
+        setTab('ai');
+        setSheet('full');
+      }
+    } catch {
+      /* ignore */
+    }
     return () => close();
   }, [id, load, close]);
+
+  // A newer version arrived from another device: show it.
+  useEffect(() => {
+    const on = (e: Event) => {
+      const { pulled, removed } = (e as CustomEvent<{ pulled: string[]; removed: string[] }>).detail;
+      if (removed.includes(id)) {
+        showToast('Dieses Projekt wurde auf einem anderen Gerät gelöscht');
+        return;
+      }
+      if (!pulled.includes(id)) return;
+      const p = loadProject(id);
+      if (p && p.updatedAt > (useEditor.getState().project?.updatedAt ?? 0)) {
+        load(p, true);
+        showToast('Neuere Version von einem anderen Gerät geladen');
+      }
+    };
+    storageEvents.addEventListener('changed', on);
+    return () => storageEvents.removeEventListener('changed', on);
+  }, [id, load, showToast]);
 
   // On phones, selecting something opens the properties sheet.
   useEffect(() => {
@@ -128,10 +159,10 @@ export function Editor({ id }: { id: string }) {
       if (st.mode === 'walk') return;
       if (mod && e.key.toLowerCase() === 'd' && st.selection?.kind === 'furniture') {
         e.preventDefault();
-        const f = st.project!.furniture.find((x) => x.id === st.selection!.id);
+        const f = activeFloor(st).furniture.find((x) => x.id === st.selection!.id);
         if (f) {
           const nid = uid('f');
-          apply((d) => void d.furniture.push({ ...f, id: nid, x: f.x + 0.3, y: f.y + 0.3 }));
+          applyFloor((d) => void d.furniture.push({ ...f, id: nid, x: f.x + 0.3, y: f.y + 0.3 }));
           select({ kind: 'furniture', id: nid });
         }
         return;
@@ -151,7 +182,7 @@ export function Editor({ id }: { id: string }) {
       }
       if ((e.key === 'q' || e.key === 'e') && st.selection?.kind === 'furniture') {
         const sid = st.selection.id;
-        apply((d) => {
+        applyFloor((d) => {
           const f = d.furniture.find((x) => x.id === sid);
           if (f) f.rotation = (((f.rotation + (e.key === 'e' ? 15 : -15)) % 360) + 360) % 360;
         });
@@ -166,7 +197,7 @@ export function Editor({ id }: { id: string }) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [undo, redo, apply, select, deleteSelection, setTool, setMode]);
+  }, [undo, redo, applyFloor, select, deleteSelection, setTool, setMode]);
 
   if (missing) {
     return (
@@ -224,7 +255,7 @@ export function Editor({ id }: { id: string }) {
             <span className={`dot ${saveState === 'saved' ? '' : saveState}`} />
             {saveState === 'saved' ? 'Gespeichert' : saveState === 'saving' ? 'Speichert …' : 'Nicht gespeichert'}
             <span className="hide-xs">
-              · {project.rooms.length} Räume · {formatArea(totalArea(project.rooms))}
+              · {projectRoomCount(project)} Räume · {formatArea(projectArea(project))}
             </span>
           </div>
         </div>
@@ -253,6 +284,9 @@ export function Editor({ id }: { id: string }) {
               </button>
               <button role="menuitem" onClick={() => (setTheme(dark ? 'light' : 'dark'), setMenuOpen(false))}>
                 <Icon name={dark ? 'sun' : 'moon'} /> {dark ? 'Helles Design' : 'Dunkles Design'}
+              </button>
+              <button role="menuitem" onClick={() => (openSettings(), setMenuOpen(false))}>
+                <Icon name="gear" /> Einstellungen
               </button>
             </div>
           )}
@@ -289,6 +323,7 @@ export function Editor({ id }: { id: string }) {
 
         <main className="stage">
           {mode === 'plan' ? <PlanView /> : <Viewer3D />}
+          {mode !== 'walk' && <FloorBar />}
           <div className="stage-float float-tl mobile-only" style={{ padding: 0, border: 0, background: 'none', boxShadow: 'none' }}>
             <ModeSwitch />
           </div>
@@ -316,6 +351,9 @@ export function Editor({ id }: { id: string }) {
               <button role="tab" aria-pressed={tab === 'lib'} aria-selected={tab === 'lib'} onClick={() => setTab('lib')}>
                 Möbel
               </button>
+              <button role="tab" aria-pressed={tab === 'ai'} aria-selected={tab === 'ai'} onClick={() => setTab('ai')}>
+                <Icon name="sparkle" size={14} /> KI
+              </button>
             </div>
             {isMobile && (
               <button className="btn ghost icon" aria-label="Schließen" onClick={() => setSheet('closed')}>
@@ -324,7 +362,7 @@ export function Editor({ id }: { id: string }) {
             )}
           </div>
           <div className="panel-body">
-            {tab === 'props' ? <Inspector isMobile={isMobile} /> : <Library
+            {tab === 'ai' ? <AiPanel /> : tab === 'props' ? <Inspector isMobile={isMobile} /> : <Library
                 onPlaced={() => {
                   if (!isMobile) return;
                   skipAutoOpen.current = true;

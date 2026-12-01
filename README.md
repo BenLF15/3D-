@@ -5,7 +5,13 @@ Die App ist eine Neuentwicklung auf Basis des Überarbeitungsplans in [`UEBERARB
 
 ## Funktionen
 
-- **Projektarchiv:** Projekte anlegen (leer, als Beispielwohnung oder per JSON-Import), suchen, sortieren, duplizieren, exportieren und löschen. Die Vorschaukarten zeigen beschriftete Grundrisse.
+- **Projektarchiv:** Projekte anlegen (leer, per KI aus einem Foto, als Beispielhaus oder Beispielwohnung oder per JSON-Import), suchen, sortieren, duplizieren, exportieren und löschen. Die Vorschaukarten zeigen beschriftete Grundrisse.
+- **Mehrere Etagen und Treppen:**
+  - Etagen anlegen (leer oder mit den Außenwänden der Etage darunter), umbenennen, Raumhöhe einstellen, löschen.
+  - Im Plan wird die Etage darunter blass eingeblendet, das erleichtert das Ausrichten.
+  - Treppen aus der Bibliothek führen zur nächsten Etage. Decke und Boden erhalten automatisch eine Treppenöffnung.
+  - In 3D lassen sich die oberen Etagen ein- und ausblenden.
+  - In der Begehung läuft man die Treppe hinauf und hinunter oder wechselt per Knopf die Etage.
 - **Grundriss (Plan):**
   - Räume als Rechteck aufziehen; die Wände entstehen automatisch, gemeinsame Wände nur einmal.
   - Wände als Linienzug zeichnen. Wer zum Startpunkt zurückkehrt, schließt die Form und legt einen Raum an.
@@ -37,6 +43,23 @@ Die App ist eine Neuentwicklung auf Basis des Überarbeitungsplans in [`UEBERARB
   - Automatisches Speichern im Browser (localStorage).
   - Export als JSON und als 3D-Bild (PNG).
   - Dark Mode, der dem System folgt oder sich manuell umschalten lässt.
+
+## KI-Funktionen
+
+Im Panel „KI“ (und auf der Startseite über „Aus Foto erkennen“):
+
+- **Grundriss erkennen:** Foto, Scan oder Exposé hochladen, optional mit Wohnfläche und Hinweisen. Ohne Bild entwirft die KI einen Grundriss aus einer Beschreibung. Das Ergebnis ersetzt die aktuelle Etage oder wird als neue Etage angelegt. Räume, Wände, Türen und Fenster lassen sich danach normal bearbeiten, und Rückgängig nimmt alles zurück.
+- **Raum einrichten:** Raum wählen, Wünsche eintragen, auf Wunsch vorhandene Möbel behalten. Die KI berücksichtigt Türen, Fenster und Laufwege.
+
+Die App nutzt Claude Opus 5.5 über die Anthropic-API mit strukturierter Ausgabe. Weil die App ohne eigenen Server läuft, braucht sie deinen eigenen API-Schlüssel (Einstellungen → KI). Der Schlüssel liegt nur im Browser, und die Kosten laufen über dein Anthropic-Konto. Lehnt das Modell eine Anfrage ab, versucht die API es automatisch mit einem Ersatzmodell (Server-Side Fallback).
+
+## Synchronisierung zwischen Geräten
+
+Unter Einstellungen → Synchronisierung einen GitHub-Token mit dem Recht `gist` eintragen ([Token anlegen](https://github.com/settings/tokens/new?scopes=gist&description=HomeStudio%203D)). Die App legt in deinem Konto ein privates Gist an und gleicht darüber alle Projekte ab: beim Start, nach jeder Änderung und auf Knopfdruck. Auf jedem Gerät denselben Token eintragen.
+
+- Pro Projekt gewinnt die neuere Fassung.
+- Gelöschte Projekte werden auch auf den anderen Geräten entfernt.
+- Ist im Editor ein Projekt offen, für das eine neuere Fassung eintrifft, wird sie sofort angezeigt.
 
 ## Entwicklung
 
@@ -73,16 +96,19 @@ Einmalig einrichten: *Settings → Pages → Build and deployment → Source: Gi
 
 ```
 src/
-  model/        Datentypen, Geometrie, Wandaufbau, Beispielwohnung, Speicherung, Zustand (zustand)
-  components/   Archiv, Editor, Grundriss (SVG), Inspektor, Möbelbibliothek, 3D-Viewer, Joystick
+  model/        Datentypen, Geometrie, Wandaufbau, Beispielprojekte, Treppen, Speicherung, Zustand (zustand)
+  ai/           Claude-Anbindung (Grundrisserkennung, Einrichtung) und Umwandlung der Ergebnisse
+  sync/         Synchronisierung über ein privates GitHub-Gist
+  components/   Archiv, Editor, Etagenleiste, Grundriss (SVG), Inspektor, Möbelbibliothek, KI-Panel, Einstellungen, 3D-Viewer, Joystick
   three/        3D-Modell aus dem Projekt erzeugen, Möbel-Modelle, prozedurale Materialien
   styles/       Designsystem (CSS-Variablen, hell und dunkel)
 ```
 
 Alle Längen sind in Metern angegeben. Plan-Koordinaten (x, y) werden in 3D zu (x, z).
 
-## Noch nicht enthalten
+## Grenzen
 
-- Mehrere Etagen und Treppen
-- KI-Funktionen und automatische Erkennung von Grundrissen aus Fotos (die Vorlage muss von Hand nachgezeichnet werden)
-- Synchronisierung zwischen Geräten (Projekte liegen nur im jeweiligen Browser; Austausch per JSON-Export)
+- Treppen sind gerade Läufe. Podest- und Wendeltreppen gibt es noch nicht.
+- Die KI-Erkennung liefert einen Entwurf. Maße bitte prüfen, besonders bei Fotos ohne Maßangaben.
+- Schlüssel und Token liegen unverschlüsselt im Browserspeicher. Auf geteilten Geräten nach der Nutzung entfernen.
+- Bei gleichzeitiger Bearbeitung desselben Projekts auf zwei Geräten bleibt nur die neuere Fassung erhalten; es gibt keine Zusammenführung einzelner Änderungen.

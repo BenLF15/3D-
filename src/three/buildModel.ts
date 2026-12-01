@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { clampOpening, wallDir, wallLength, wallNormal, wallSegments, type WallSegment } from '../model/geometry';
-import type { Project, Vec2, Wall } from '../model/types';
+import { SLAB, centroid, clampOpening, floorElevation, pointInPolygon, wallDir, wallLength, wallNormal, wallSegments, type WallSegment } from '../model/geometry';
+import type { Furniture, Project, Vec2, Wall } from '../model/types';
 import { buildFurniture } from './furniture3d';
 import { floorMat, glassMat, stdMat } from './materials';
 
@@ -11,8 +11,9 @@ export interface WallEntry {
   group: THREE.Group;
   mid: Vec2;
   normal: Vec2;
-  /** Current visual cut height factor (animated). */
+  /** Current visual cut height in meters (animated). */
   cut: number;
+  floor: number;
 }
 
 export interface SegmentData {
@@ -20,8 +21,16 @@ export interface SegmentData {
   top: number;
 }
 
+export interface Storey {
+  group: THREE.Group;
+  index: number;
+  elevation: number;
+  height: number;
+}
+
 export interface BuiltModel {
   root: THREE.Group;
+  storeys: Storey[];
   walls: WallEntry[];
   floors: THREE.Mesh[];
   /** Ceilings, only shown in the walkthrough. */
@@ -46,8 +55,29 @@ function placeAlong(m: THREE.Object3D, w: Wall, from: number, to: number, bottom
   m.rotation.y = -Math.atan2(d.y, d.x);
 }
 
+/** Footprint polygon (plan coordinates) of a furniture piece. */
+export function footprint(f: Furniture): Vec2[] {
+  const r = (f.rotation * Math.PI) / 180;
+  const c = Math.cos(r);
+  const s = Math.sin(r);
+  return [
+    [-f.w / 2, -f.d / 2],
+    [f.w / 2, -f.d / 2],
+    [f.w / 2, f.d / 2],
+    [-f.w / 2, f.d / 2],
+  ].map(([x, y]) => ({ x: f.x + x * c - y * s, y: f.y + x * s + y * c }));
+}
+
+function roomShape(points: Vec2[], holes: Vec2[][], flipY: boolean) {
+  const sy = flipY ? -1 : 1;
+  const shape = new THREE.Shape(points.map((q) => new THREE.Vector2(q.x, sy * q.y)));
+  for (const h of holes) shape.holes.push(new THREE.Path(h.map((q) => new THREE.Vector2(q.x, sy * q.y))));
+  return shape;
+}
+
 export function buildModel(p: Project, dark: boolean): BuiltModel {
   const root = new THREE.Group();
+  const storeys: Storey[] = [];
   const walls: WallEntry[] = [];
   const floors: THREE.Mesh[] = [];
   const ceilings: THREE.Mesh[] = [];
@@ -57,38 +87,60 @@ export function buildModel(p: Project, dark: boolean): BuiltModel {
   const capMat = stdMat(dark ? '#4a443f' : '#3a3531', 0.9);
   const frameMat = stdMat('#ffffff', 0.4);
   const doorMat = stdMat('#ebe4d8', 0.55);
-  let maxH = 0;
+  const slabSide = stdMat(dark ? '#8a8178' : '#cfc7bc', 0.9);
+  let maxTop = 0;
 
-  // Floors
-  for (const r of p.rooms) {
+  p.floors.forEach((fl, fi) => {
+  const elevation = floorElevation(p, fi);
+  const storey = new THREE.Group();
+  storey.position.y = elevation;
+  storey.userData = { storey: fi };
+  root.add(storey);
+  storeys.push({ group: storey, index: fi, elevation, height: fl.height });
+  maxTop = Math.max(maxTop, elevation + fl.height);
+  // Stairwells: stairs on the storey below cut through this floor; stairs here cut through this ceiling.
+  const wellsBelow = fi > 0 ? p.floors[fi - 1].furniture.filter((f) => f.type === 'stairs').map(footprint) : [];
+  const wellsHere = fi < p.floors.length - 1 ? fl.furniture.filter((f) => f.type === 'stairs').map(footprint) : [];
+  const holesIn = (pts: Vec2[], wells: Vec2[][]) => wells.filter((w) => pointInPolygon(centroid(w), pts));
+
+  // Floors (upper storeys get a slab with real thickness, so the gap between storeys is closed)
+  for (const r of fl.rooms) {
     if (r.points.length < 3) continue;
-    const shape = new THREE.Shape(r.points.map((q) => new THREE.Vector2(q.x, -q.y)));
-    const geo = new THREE.ShapeGeometry(shape);
-    geo.rotateX(-Math.PI / 2);
-    const m = new THREE.Mesh(geo, floorMat(r.floor));
-    m.position.y = 0.002;
+    const holes = holesIn(r.points, wellsBelow);
+    let geo: THREE.BufferGeometry;
+    if (fi > 0) {
+      geo = new THREE.ExtrudeGeometry(roomShape(r.points, holes, true), { depth: SLAB, bevelEnabled: false });
+      geo.rotateX(-Math.PI / 2);
+      geo.translate(0, -SLAB + 0.002, 0);
+    } else {
+      geo = new THREE.ShapeGeometry(roomShape(r.points, holes, true));
+      geo.rotateX(-Math.PI / 2);
+      geo.translate(0, 0.002, 0);
+    }
+    const m = new THREE.Mesh(geo, fi > 0 ? [floorMat(r.floor), slabSide] : floorMat(r.floor));
     m.receiveShadow = true;
-    m.userData = { kind: 'room', id: r.id };
-    root.add(m);
+    m.castShadow = fi > 0;
+    m.userData = { kind: 'room', id: r.id, floor: fi };
+    storey.add(m);
     floors.push(m);
 
-    const cgeo = new THREE.ShapeGeometry(new THREE.Shape(r.points.map((q) => new THREE.Vector2(q.x, q.y))));
+    const cgeo = new THREE.ShapeGeometry(roomShape(r.points, holesIn(r.points, wellsHere), false));
     cgeo.rotateX(Math.PI / 2);
     const ceil = new THREE.Mesh(cgeo, ceilMat);
-    ceil.position.y = p.settings.wallHeight - 0.002;
+    ceil.position.y = fl.height - 0.002;
     ceil.visible = false;
-    root.add(ceil);
+    ceil.userData = { floor: fi };
+    storey.add(ceil);
     ceilings.push(ceil);
   }
 
   // Walls
-  for (const w of p.walls) {
+  for (const w of fl.walls) {
     const L = wallLength(w);
     if (L < 0.01) continue;
-    maxH = Math.max(maxH, w.height);
     const g = new THREE.Group();
     g.userData = { kind: 'wall', id: w.id };
-    const segs = wallSegments(w, p.openings);
+    const segs = wallSegments(w, fl.openings);
     const ext = w.thickness / 2;
     for (const s of segs) {
       // Extend full pieces touching the wall ends so corners close.
@@ -107,7 +159,7 @@ export function buildModel(p: Project, dark: boolean): BuiltModel {
       g.add(cap);
     }
 
-    for (const o0 of p.openings.filter((o) => o.wallId === w.id)) {
+    for (const o0 of fl.openings.filter((o) => o.wallId === w.id)) {
       const o = clampOpening(o0, w);
       const s = o.offset - o.width / 2;
       const e = o.offset + o.width / 2;
@@ -154,21 +206,24 @@ export function buildModel(p: Project, dark: boolean): BuiltModel {
       }
     }
 
-    root.add(g);
-    walls.push({ wall: w, group: g, mid: { x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 }, normal: wallNormal(w), cut: 1 });
+    storey.add(g);
+    walls.push({ wall: w, group: g, mid: { x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 }, normal: wallNormal(w), cut: w.height, floor: fi });
   }
 
-  for (const f of p.furniture) {
+  for (const f of fl.furniture) {
     const g = buildFurniture(f);
-    root.add(g);
+    g.userData.floor = fi;
+    storey.add(g);
     furniture.push(g);
   }
+  });
 
+  root.updateMatrixWorld(true);
   const box = new THREE.Box3();
   for (const o of [...floors, ...walls.map((w) => w.group), ...furniture]) box.expandByObject(o);
   const center = box.isEmpty() ? new THREE.Vector3() : box.getCenter(new THREE.Vector3());
   const radius = box.isEmpty() ? 5 : Math.max(2, box.getSize(new THREE.Vector3()).length() / 2);
-  return { root, walls, floors, ceilings, furniture, center, radius, height: maxH || 2.6 };
+  return { root, storeys, walls, floors, ceilings, furniture, center, radius, height: maxTop || 2.6 };
 }
 
 /**

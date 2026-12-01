@@ -3,7 +3,7 @@ import type { FurnitureType } from './types';
 export interface CatalogItem {
   type: FurnitureType;
   name: string;
-  category: 'Wohnen' | 'Schlafen' | 'Essen & Arbeiten' | 'Küche' | 'Bad' | 'Deko';
+  category: 'Wohnen' | 'Schlafen' | 'Essen & Arbeiten' | 'Küche' | 'Bad' | 'Deko' | 'Bauteile';
   w: number;
   d: number;
   h: number;
@@ -30,6 +30,7 @@ export const CATALOG: CatalogItem[] = [
   { type: 'sink', name: 'Waschtisch', category: 'Bad', w: 0.7, d: 0.48, h: 0.85, color: '#f8f8f6' },
   { type: 'plant', name: 'Pflanze', category: 'Deko', w: 0.5, d: 0.5, h: 1.1, color: '#6f8f5e' },
   { type: 'lamp', name: 'Stehlampe', category: 'Deko', w: 0.4, d: 0.4, h: 1.6, color: '#2f2b28' },
+  { type: 'stairs', name: 'Treppe (gerade)', category: 'Bauteile', w: 1.0, d: 3.6, h: 2.8, color: '#c9a27a' },
 ];
 
 export const catalogItem = (t: FurnitureType) => CATALOG.find((c) => c.type === t)!;

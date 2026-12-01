@@ -8,7 +8,7 @@ import {
   formatArea,
   formatLength,
   polygonArea,
-  projectBounds,
+  floorBounds,
   projectOnSegment,
   snap,
   sub,
@@ -17,8 +17,8 @@ import {
   wallLength,
   wallNormal,
 } from '../model/geometry';
-import { useEditor } from '../model/store';
-import type { Opening, Project, Vec2, Wall } from '../model/types';
+import { useEditor, useFloor } from '../model/store';
+import type { Floor, Opening, Vec2, Wall } from '../model/types';
 import { FurnitureSymbol } from './furnitureSymbols';
 import { Icon } from './Icon';
 
@@ -48,7 +48,7 @@ const TAP_SLOP = 5;
 const MIN_SCALE = 6;
 const MAX_SCALE = 600;
 
-function refsAt(p: Project, pt: Vec2, tol = 0.01): VertexRef[] {
+function refsAt(p: Floor, pt: Vec2, tol = 0.01): VertexRef[] {
   const refs: VertexRef[] = [];
   for (const w of p.walls) {
     if (dist(w.a, pt) < tol) refs.push({ kind: 'wall', id: w.id, end: 'a' });
@@ -58,7 +58,7 @@ function refsAt(p: Project, pt: Vec2, tol = 0.01): VertexRef[] {
   return refs;
 }
 
-function setRefs(d: Project, refs: VertexRef[], to: Vec2) {
+function setRefs(d: Floor, refs: VertexRef[], to: Vec2) {
   for (const r of refs) {
     if (r.kind === 'wall') {
       const w = d.walls.find((x) => x.id === r.id);
@@ -89,17 +89,20 @@ const pts = (p: Vec2[]) => p.map((q) => `${q.x},${q.y}`).join(' ');
 
 export function PlanView() {
   const project = useEditor((s) => s.project)!;
+  const floor = useFloor();
+  const floorIndex = useEditor((s) => s.floorIndex);
+  const below = floorIndex > 0 ? project.floors[floorIndex - 1] : null;
   const selection = useEditor((s) => s.selection);
   const tool = useEditor((s) => s.tool);
-  const { apply, mutate, checkpoint, select, setTool, showToast } = useEditor.getState();
+  const { applyFloor, mutateFloor, checkpoint, select, setTool, showToast } = useEditor.getState();
 
   const svgRef = useRef<SVGSVGElement>(null);
   const [size, setSize] = useState({ w: 800, h: 600 });
   const [view, setView] = useState<View>({ s: 60, ox: 100, oy: 100 });
   const viewRef = useRef(view);
   viewRef.current = view;
-  const projectRef = useRef(project);
-  projectRef.current = project;
+  const floorRef = useRef(floor);
+  floorRef.current = floor;
   const pointers = useRef(new Map<number, Vec2>());
   const drag = useRef<Drag | null>(null);
   const [, force] = useState(0);
@@ -121,7 +124,7 @@ export function PlanView() {
   };
 
   const fit = useCallback(() => {
-    const b = projectBounds(projectRef.current);
+    const b = floorBounds(floorRef.current) ?? (below ? floorBounds(below) : null);
     const { w, h } = sizeRef.current;
     const pad = Math.min(80, Math.min(w, h) * 0.12);
     if (!b) {
@@ -220,7 +223,7 @@ export function PlanView() {
     const tol = 12 / viewRef.current.s;
     let best: Vec2 | null = null;
     let bd = tol;
-    for (const w of projectRef.current.walls) {
+    for (const w of floorRef.current.walls) {
       for (const q of [w.a, w.b]) {
         const d = dist(p, q);
         if (d < bd) {
@@ -242,7 +245,7 @@ export function PlanView() {
 
   const nearestWall = (p: Vec2, px = 24) => {
     let best: { w: Wall; t: number; d: number } | null = null;
-    for (const w of projectRef.current.walls) {
+    for (const w of floorRef.current.walls) {
       const pr = projectOnSegment(p, w.a, w.b);
       if (pr.distance * viewRef.current.s < px && (!best || pr.distance < best.d)) best = { w, t: pr.t, d: pr.distance };
     }
@@ -301,24 +304,24 @@ export function PlanView() {
     switch (tool) {
       case 'select': {
         if (t?.kind === 'furniture') {
-          const f = projectRef.current.furniture.find((x) => x.id === t.id)!;
+          const f = floorRef.current.furniture.find((x) => x.id === t.id)!;
           select({ kind: 'furniture', id: t.id });
           drag.current = { type: 'furniture', id: t.id, grab: sub(wp, f), moved: false, start: sp };
         } else if (t?.kind === 'handle') {
-          const w = projectRef.current.walls.find((x) => x.id === t.id)!;
+          const w = floorRef.current.walls.find((x) => x.id === t.id)!;
           const pt = t.end === 'a' ? w.a : w.b;
-          drag.current = { type: 'vertex', refs: refsAt(projectRef.current, pt), moved: false, start: sp, wallId: w.id };
+          drag.current = { type: 'vertex', refs: refsAt(floorRef.current, pt), moved: false, start: sp, wallId: w.id };
         } else if (t?.kind === 'opening') {
           select({ kind: 'opening', id: t.id });
           drag.current = { type: 'opening', id: t.id, moved: false, start: sp };
         } else if (t?.kind === 'wall') {
-          const w = projectRef.current.walls.find((x) => x.id === t.id)!;
+          const w = floorRef.current.walls.find((x) => x.id === t.id)!;
           select({ kind: 'wall', id: t.id });
           drag.current = {
             type: 'wall',
             id: w.id,
-            refsA: refsAt(projectRef.current, w.a),
-            refsB: refsAt(projectRef.current, w.b),
+            refsA: refsAt(floorRef.current, w.a),
+            refsB: refsAt(floorRef.current, w.b),
             a0: w.a,
             b0: w.b,
             start: sp,
@@ -336,9 +339,10 @@ export function PlanView() {
         if (!last) {
           setChain([p]);
         } else if (dist(p, last) > 0.05) {
-          const { wallHeight, wallThickness } = projectRef.current.settings;
+          const { wallThickness } = project.settings;
+          const wallHeight = floorRef.current.height;
           const closes = chain.length >= 3 && dist(p, chain[0]) < 0.01;
-          apply((d) => {
+          applyFloor((d) => {
             d.walls.push({ id: uid('w'), a: last, b: p, thickness: wallThickness, height: wallHeight });
             if (closes) {
               const used = new Set(d.rooms.map((r) => r.name));
@@ -380,7 +384,7 @@ export function PlanView() {
           return;
         }
         const id = uid('o');
-        apply((d) => {
+        applyFloor((d) => {
           d.openings.push({ ...o, id });
         });
         select({ kind: 'opening', id });
@@ -422,7 +426,7 @@ export function PlanView() {
         dr.moved = true;
         const x = snap(wp.x - dr.grab.x, 0.05);
         const y = snap(wp.y - dr.grab.y, 0.05);
-        mutate((d) => {
+        mutateFloor((d) => {
           const f = d.furniture.find((q) => q.id === dr.id);
           if (f) Object.assign(f, { x, y });
         });
@@ -433,7 +437,7 @@ export function PlanView() {
         if (!dr.moved) checkpoint();
         dr.moved = true;
         const p = { x: snap(wp.x, grid), y: snap(wp.y, grid) };
-        mutate((d) => setRefs(d, dr.refs, p));
+        mutateFloor((d) => setRefs(d, dr.refs, p));
         break;
       }
       case 'wall': {
@@ -446,7 +450,7 @@ export function PlanView() {
         const delta = sub(wp, d0);
         const k = snap(delta.x * n.x + delta.y * n.y, grid / 2);
         const off = { x: n.x * k, y: n.y * k };
-        mutate((d) => {
+        mutateFloor((d) => {
           setRefs(d, dr.refsA, { x: dr.a0.x + off.x, y: dr.a0.y + off.y });
           setRefs(d, dr.refsB, { x: dr.b0.x + off.x, y: dr.b0.y + off.y });
         });
@@ -454,13 +458,13 @@ export function PlanView() {
       }
       case 'opening': {
         if (!dr.moved && !movedFar(dr.start)) return;
-        const o = projectRef.current.openings.find((q) => q.id === dr.id);
-        const w = o && projectRef.current.walls.find((q) => q.id === o.wallId);
+        const o = floorRef.current.openings.find((q) => q.id === dr.id);
+        const w = o && floorRef.current.walls.find((q) => q.id === o.wallId);
         if (!o || !w) return;
         if (!dr.moved) checkpoint();
         dr.moved = true;
         const pr = projectOnSegment(wp, w.a, w.b);
-        mutate((d) => {
+        mutateFloor((d) => {
           const oo = d.openings.find((q) => q.id === dr.id)!;
           Object.assign(oo, clampOpening({ ...oo, offset: snap(pr.t * wallLength(w), 0.05) }, w));
         });
@@ -513,8 +517,9 @@ export function PlanView() {
           { x: x0, y: y1 },
         ];
         const id = uid('r');
-        apply((d) => {
-          const { wallThickness, wallHeight } = d.settings;
+        applyFloor((d, pr) => {
+          const { wallThickness } = pr.settings;
+          const wallHeight = d.height;
           d.walls.push(...wallsForRoom(poly, d.walls, wallThickness, wallHeight));
           const used = new Set(d.rooms.map((r) => r.name));
           d.rooms.push({
@@ -535,7 +540,7 @@ export function PlanView() {
   const v = view;
   const T = (p: Vec2) => ({ x: p.x * v.s + v.ox, y: p.y * v.s + v.oy });
   const preview = openingPreview(hover);
-  const selWall = selection?.kind === 'wall' ? project.walls.find((w) => w.id === selection.id) : undefined;
+  const selWall = selection?.kind === 'wall' ? floor.walls.find((w) => w.id === selection.id) : undefined;
 
   const labels = useMemo(() => {
     type L = { key: string; x: number; y: number; lines: { text: string; cls: string; size: number }[]; angle: number; w: number; h: number };
@@ -550,7 +555,7 @@ export function PlanView() {
     const tx = (p: Vec2) => ({ x: p.x * v.s + v.ox, y: p.y * v.s + v.oy });
 
     // Room labels first (most important), largest rooms win collisions.
-    const rooms = [...project.rooms].sort((a, b) => polygonArea(b.points) - polygonArea(a.points));
+    const rooms = [...floor.rooms].sort((a, b) => polygonArea(b.points) - polygonArea(a.points));
     for (const r of rooms) {
       const c = tx(centroid(r.points));
       const area = polygonArea(r.points);
@@ -573,9 +578,9 @@ export function PlanView() {
     }
 
     if (project.settings.showDimensions && v.s >= 32) {
-      const b = projectBounds(project);
+      const b = floorBounds(floor);
       const center = b ? { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 } : { x: 0, y: 0 };
-      const walls = [...project.walls].sort((a, b2) => wallLength(b2) - wallLength(a));
+      const walls = [...floor.walls].sort((a, b2) => wallLength(b2) - wallLength(a));
       for (const w of walls) {
         const L = wallLength(w);
         const text = formatLength(L);
@@ -597,7 +602,7 @@ export function PlanView() {
       }
     }
     return out;
-  }, [project, v]);
+  }, [floor, project.settings.showDimensions, v]);
 
   // Grid
   const minor = grid * v.s;
@@ -618,7 +623,7 @@ export function PlanView() {
             ? 'Auf eine Wand tippen, um ein Fenster zu setzen'
             : tool === 'measure'
               ? 'Ziehen, um eine Strecke zu messen'
-              : project.walls.length === 0
+              : floor.walls.length === 0
                 ? 'Leeres Projekt: Mit „Raum“ ein Rechteck aufziehen oder mit „Wand“ zeichnen'
                 : null;
 
@@ -648,19 +653,19 @@ export function PlanView() {
         <rect width="100%" height="100%" fill="url(#g-major)" />
 
         <g transform={`translate(${v.ox} ${v.oy}) scale(${v.s})`}>
-          {project.underlay && (
+          {floor.underlay && (
             <image
-              href={project.underlay.src}
-              x={project.underlay.x}
-              y={project.underlay.y}
-              width={project.underlay.width}
-              opacity={project.underlay.opacity}
+              href={floor.underlay.src}
+              x={floor.underlay.x}
+              y={floor.underlay.y}
+              width={floor.underlay.width}
+              opacity={floor.underlay.opacity}
               preserveAspectRatio="xMinYMin meet"
               style={{ pointerEvents: 'none' }}
             />
           )}
 
-          {project.rooms.map((r) => (
+          {floor.rooms.map((r) => (
             <polygon
               key={r.id}
               data-kind="room"
@@ -674,7 +679,22 @@ export function PlanView() {
             />
           ))}
 
-          {project.furniture
+          {below && (
+            <g opacity={0.2} style={{ pointerEvents: 'none' }} aria-hidden>
+              {below.walls.map((w) => (
+                <polygon key={w.id} points={pts(wallPolygon(w))} fill="var(--ink-3)" />
+              ))}
+              {below.furniture
+                .filter((f) => f.type === 'stairs')
+                .map((f) => (
+                  <g key={f.id} transform={`translate(${f.x} ${f.y}) rotate(${f.rotation})`}>
+                    <FurnitureSymbol type={f.type} w={f.w} d={f.d} color={f.color} />
+                  </g>
+                ))}
+            </g>
+          )}
+
+          {floor.furniture
             .slice()
             .sort((a, b) => (a.type === 'rug' ? -1 : 0) - (b.type === 'rug' ? -1 : 0))
             .map((f) => {
@@ -689,7 +709,7 @@ export function PlanView() {
               );
             })}
 
-          {project.walls.map((w) => {
+          {floor.walls.map((w) => {
             const sel = selWall?.id === w.id;
             return (
               <g key={w.id} data-kind="wall" data-id={w.id} style={{ cursor: tool === 'select' ? 'pointer' : undefined }}>
@@ -699,8 +719,8 @@ export function PlanView() {
             );
           })}
 
-          {[...project.openings, ...(preview ? [preview] : [])].map((o) => {
-            const w = project.walls.find((q) => q.id === o.wallId);
+          {[...floor.openings, ...(preview ? [preview] : [])].map((o) => {
+            const w = floor.walls.find((q) => q.id === o.wallId);
             if (!w) return null;
             const oc = clampOpening(o, w);
             const d = wallDir(w);

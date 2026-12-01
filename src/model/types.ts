@@ -58,7 +58,8 @@ export type FurnitureType =
   | 'sink'
   | 'plant'
   | 'lamp'
-  | 'rug';
+  | 'rug'
+  | 'stairs';
 
 export interface Furniture {
   id: string;
@@ -90,17 +91,27 @@ export interface Settings {
   showDimensions: boolean;
 }
 
+/** One storey. Stairs live on the lower floor and lead up to the next one. */
+export interface Floor {
+  id: string;
+  name: string;
+  /** Clear storey height (floor to ceiling). */
+  height: number;
+  walls: Wall[];
+  openings: Opening[];
+  rooms: Room[];
+  furniture: Furniture[];
+  underlay?: Underlay;
+}
+
 export interface Project {
   id: string;
   name: string;
   createdAt: number;
   updatedAt: number;
   settings: Settings;
-  walls: Wall[];
-  openings: Opening[];
-  rooms: Room[];
-  furniture: Furniture[];
-  underlay?: Underlay;
+  /** Bottom to top. Always at least one. */
+  floors: Floor[];
 }
 
 export type Selection =
