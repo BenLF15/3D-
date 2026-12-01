@@ -50,6 +50,12 @@ npm run preview    # Build lokal ansehen
 
 `dist/` ist eine rein statische Seite mit relativen Pfaden und Hash-Routing. Sie läuft auf jedem statischen Host, zum Beispiel GitHub Pages, Netlify oder einem einfachen Webserver.
 
+### Veröffentlichen auf GitHub Pages
+
+Der Workflow `.github/workflows/deploy.yml` testet, baut und veröffentlicht die App bei jedem Push auf `main`. Er lässt sich auch von Hand unter *Actions → Deploy to GitHub Pages → Run workflow* starten.
+
+Einmalig einrichten: *Settings → Pages → Build and deployment → Source: GitHub Actions*. Die Seite erscheint danach unter `https://<benutzer>.github.io/<repo>/`.
+
 ### Tastenkürzel (Desktop)
 
 | Taste | Aktion |
