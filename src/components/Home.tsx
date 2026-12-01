@@ -1,0 +1,239 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Icon } from './Icon';
+import { PlanThumb } from './PlanThumb';
+import { navigate } from '../router';
+import { formatArea, totalArea, uid } from '../model/geometry';
+import { emptyProject, sampleProject } from '../model/sample';
+import { deleteProject, exportJSON, loadAll, normalizeProject, saveProject } from '../model/storage';
+import type { Project } from '../model/types';
+import { useTheme } from '../theme';
+
+type Sort = 'recent' | 'name' | 'area';
+
+function relTime(ts: number) {
+  const s = (Date.now() - ts) / 1000;
+  if (s < 60) return 'gerade eben';
+  if (s < 3600) return `vor ${Math.floor(s / 60)} Min.`;
+  if (s < 86400) return `vor ${Math.floor(s / 3600)} Std.`;
+  const d = Math.floor(s / 86400);
+  return d === 1 ? 'gestern' : d < 30 ? `vor ${d} Tagen` : new Date(ts).toLocaleDateString('de-DE');
+}
+
+export function Home() {
+  const [projects, setProjects] = useState<Project[]>(() => loadAll());
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<Sort>('recent');
+  const [menu, setMenu] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const { dark, setTheme } = useTheme();
+
+  const refresh = () => setProjects(loadAll());
+
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    window.addEventListener('pointerdown', close);
+    return () => window.removeEventListener('pointerdown', close);
+  }, [menu]);
+
+  const list = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const l = projects.filter((p) => !q || p.name.toLowerCase().includes(q) || p.rooms.some((r) => r.name.toLowerCase().includes(q)));
+    if (sort === 'name') l.sort((a, b) => a.name.localeCompare(b.name, 'de'));
+    else if (sort === 'area') l.sort((a, b) => totalArea(b.rooms) - totalArea(a.rooms));
+    else l.sort((a, b) => b.updatedAt - a.updatedAt);
+    return l;
+  }, [projects, query, sort]);
+
+  const create = (p: Project) => {
+    saveProject(p);
+    navigate(`/p/${p.id}`);
+  };
+
+  const onImport = async (file: File) => {
+    setError(null);
+    try {
+      const p = normalizeProject(JSON.parse(await file.text()));
+      p.id = uid('p');
+      p.updatedAt = Date.now();
+      create(p);
+    } catch (e) {
+      setError(e instanceof Error ? `Import fehlgeschlagen: ${e.message}` : 'Import fehlgeschlagen.');
+    }
+  };
+
+  const duplicate = (p: Project) => {
+    const c = structuredClone(p);
+    c.id = uid('p');
+    c.name = `${p.name} (Kopie)`;
+    c.createdAt = c.updatedAt = Date.now();
+    saveProject(c);
+    refresh();
+  };
+
+  const remove = (p: Project) => {
+    if (!confirm(`„${p.name}“ wirklich löschen? Das kann nicht rückgängig gemacht werden.`)) return;
+    deleteProject(p.id);
+    refresh();
+  };
+
+  return (
+    <div className="home">
+      <header className="topbar">
+        <a className="brand" href="#/">
+          <img src="./icon.svg" alt="" />
+          <span>
+            HOMESTUDIO <small>3D</small>
+          </span>
+        </a>
+        <div className="spacer" />
+        <button className="btn ghost icon" onClick={() => setTheme(dark ? 'light' : 'dark')} aria-label={dark ? 'Helles Design' : 'Dunkles Design'} title="Design wechseln">
+          <Icon name={dark ? 'sun' : 'moon'} />
+        </button>
+        <button className="btn ghost desktop-only" onClick={() => fileRef.current?.click()}>
+          <Icon name="upload" /> Importieren
+        </button>
+        <button className="btn primary" onClick={() => create(emptyProject())} aria-label="Neues Projekt">
+          <Icon name="plus" /> <span className="hide-xs">Neues Projekt</span>
+        </button>
+      </header>
+
+      <main className="wrap">
+        <section className="hero">
+          <div className="eyebrow" style={{ color: 'var(--accent)' }}>
+            Planwerkstatt
+          </div>
+          <h1>
+            Deine Wohnung,
+            <br />
+            maßstabsgetreu.
+          </h1>
+          <p>Grundriss zeichnen oder einen Plan als Vorlage nachzeichnen, Möbel einrichten und die Wohnung in 3D begehen, bevor der erste Umzugskarton gepackt ist.</p>
+
+          <div className="start-grid">
+            <button className="start-card main" onClick={() => create(emptyProject())}>
+              <span className="ico">
+                <Icon name="pencil" size={20} />
+              </span>
+              <strong>Leer beginnen</strong>
+              <span>Wände und Räume selbst zeichnen</span>
+            </button>
+            <button className="start-card" onClick={() => create(sampleProject())}>
+              <span className="ico">
+                <Icon name="layers" size={20} />
+              </span>
+              <strong>Beispielwohnung</strong>
+              <span>3 Zimmer, 72 m², eingerichtet</span>
+            </button>
+            <button className="start-card" onClick={() => fileRef.current?.click()}>
+              <span className="ico">
+                <Icon name="file" size={20} />
+              </span>
+              <strong>Projekt importieren</strong>
+              <span>Eine .homestudio.json-Datei öffnen</span>
+            </button>
+          </div>
+          {error && (
+            <p role="alert" style={{ color: 'var(--danger)', marginTop: 12 }}>
+              {error}
+            </p>
+          )}
+          <input
+            ref={fileRef}
+            type="file"
+            accept="application/json,.json"
+            hidden
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (f) onImport(f);
+            }}
+          />
+        </section>
+
+        <div className="archive-head">
+          <h2>Projekte</h2>
+          <span className="count">{projects.length}</span>
+          <div className="spacer" />
+          <label className="search">
+            <Icon name="search" size={16} />
+            <span className="sr-only">Projekt suchen</span>
+            <input type="search" placeholder="Projekt oder Raum suchen" value={query} onChange={(e) => setQuery(e.target.value)} />
+          </label>
+          <div className="segmented" role="group" aria-label="Sortierung">
+            {(
+              [
+                ['recent', 'Zuletzt'],
+                ['name', 'Name'],
+                ['area', 'Fläche'],
+              ] as const
+            ).map(([k, l]) => (
+              <button key={k} aria-pressed={sort === k} onClick={() => setSort(k)}>
+                {l}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {list.length === 0 ? (
+          <div className="empty">
+            {projects.length === 0 ? (
+              <>
+                <p style={{ fontSize: 17, color: 'var(--ink)', marginTop: 0 }}>Noch keine Projekte</p>
+                <p>So geht's: 1. Räume aufziehen · 2. Türen und Fenster setzen · 3. Möbel platzieren und in 3D begehen.</p>
+                <button className="btn primary" onClick={() => create(emptyProject())}>
+                  <Icon name="plus" /> Erstes Projekt anlegen
+                </button>
+              </>
+            ) : (
+              <p>Keine Treffer für „{query}“.</p>
+            )}
+          </div>
+        ) : (
+          <div className="cards">
+            {list.map((p) => (
+              <article className="card" key={p.id}>
+                <button className="card-open" onClick={() => navigate(`/p/${p.id}`)}>
+                  <div className="thumb">
+                    <PlanThumb project={p} />
+                  </div>
+                  <div className="meta">
+                    <h3>{p.name}</h3>
+                    <div className="facts">
+                      {p.rooms.length} Räume · {formatArea(totalArea(p.rooms))} · {relTime(p.updatedAt)}
+                    </div>
+                  </div>
+                </button>
+                <button
+                  className="btn ghost icon menu-btn"
+                  aria-label={`Aktionen für ${p.name}`}
+                  aria-haspopup="menu"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => setMenu(menu === p.id ? null : p.id)}>
+                  <Icon name="more" />
+                </button>
+                {menu === p.id && (
+                  <div className="menu" role="menu" style={{ right: 10, bottom: 56 }} onPointerDown={(e) => e.stopPropagation()}>
+                    <button role="menuitem" onClick={() => navigate(`/p/${p.id}`)}>
+                      <Icon name="pencil" /> Öffnen
+                    </button>
+                    <button role="menuitem" onClick={() => (duplicate(p), setMenu(null))}>
+                      <Icon name="copy" /> Duplizieren
+                    </button>
+                    <button role="menuitem" onClick={() => (exportJSON(p), setMenu(null))}>
+                      <Icon name="download" /> Als JSON exportieren
+                    </button>
+                    <button role="menuitem" className="danger" onClick={() => (setMenu(null), remove(p))}>
+                      <Icon name="trash" /> Löschen
+                    </button>
+                  </div>
+                )}
+              </article>
+            ))}
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

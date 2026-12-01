@@ -1,0 +1,204 @@
+import * as THREE from 'three';
+import { clampOpening, wallDir, wallLength, wallNormal, wallSegments, type WallSegment } from '../model/geometry';
+import type { Project, Vec2, Wall } from '../model/types';
+import { buildFurniture } from './furniture3d';
+import { floorMat, glassMat, stdMat } from './materials';
+
+const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+
+export interface WallEntry {
+  wall: Wall;
+  group: THREE.Group;
+  mid: Vec2;
+  normal: Vec2;
+  /** Current visual cut height factor (animated). */
+  cut: number;
+}
+
+export interface SegmentData {
+  bottom: number;
+  top: number;
+}
+
+export interface BuiltModel {
+  root: THREE.Group;
+  walls: WallEntry[];
+  floors: THREE.Mesh[];
+  /** Ceilings, only shown in the walkthrough. */
+  ceilings: THREE.Mesh[];
+  furniture: THREE.Group[];
+  center: THREE.Vector3;
+  radius: number;
+  height: number;
+}
+
+function wallColor(dark: boolean) {
+  return dark ? '#d9d3cb' : '#f3f0eb';
+}
+
+/** Places a unit box along a wall: [from,to] along the wall, [bottom,top] vertically. */
+function placeAlong(m: THREE.Object3D, w: Wall, from: number, to: number, bottom: number, top: number, thickness: number, normalOffset = 0) {
+  const d = wallDir(w);
+  const n = wallNormal(w);
+  const c = (from + to) / 2;
+  m.scale.set(to - from, top - bottom, thickness);
+  m.position.set(w.a.x + d.x * c + n.x * normalOffset, (bottom + top) / 2, w.a.y + d.y * c + n.y * normalOffset);
+  m.rotation.y = -Math.atan2(d.y, d.x);
+}
+
+export function buildModel(p: Project, dark: boolean): BuiltModel {
+  const root = new THREE.Group();
+  const walls: WallEntry[] = [];
+  const floors: THREE.Mesh[] = [];
+  const ceilings: THREE.Mesh[] = [];
+  const ceilMat = stdMat(dark ? '#e6e1da' : '#fbfaf8', 0.95);
+  const furniture: THREE.Group[] = [];
+  const wMat = stdMat(wallColor(dark), 0.92);
+  const capMat = stdMat(dark ? '#4a443f' : '#3a3531', 0.9);
+  const frameMat = stdMat('#ffffff', 0.4);
+  const doorMat = stdMat('#ebe4d8', 0.55);
+  let maxH = 0;
+
+  // Floors
+  for (const r of p.rooms) {
+    if (r.points.length < 3) continue;
+    const shape = new THREE.Shape(r.points.map((q) => new THREE.Vector2(q.x, -q.y)));
+    const geo = new THREE.ShapeGeometry(shape);
+    geo.rotateX(-Math.PI / 2);
+    const m = new THREE.Mesh(geo, floorMat(r.floor));
+    m.position.y = 0.002;
+    m.receiveShadow = true;
+    m.userData = { kind: 'room', id: r.id };
+    root.add(m);
+    floors.push(m);
+
+    const cgeo = new THREE.ShapeGeometry(new THREE.Shape(r.points.map((q) => new THREE.Vector2(q.x, q.y))));
+    cgeo.rotateX(Math.PI / 2);
+    const ceil = new THREE.Mesh(cgeo, ceilMat);
+    ceil.position.y = p.settings.wallHeight - 0.002;
+    ceil.visible = false;
+    root.add(ceil);
+    ceilings.push(ceil);
+  }
+
+  // Walls
+  for (const w of p.walls) {
+    const L = wallLength(w);
+    if (L < 0.01) continue;
+    maxH = Math.max(maxH, w.height);
+    const g = new THREE.Group();
+    g.userData = { kind: 'wall', id: w.id };
+    const segs = wallSegments(w, p.openings);
+    const ext = w.thickness / 2;
+    for (const s of segs) {
+      // Extend full pieces touching the wall ends so corners close.
+      const from = s.from < 1e-6 ? -ext : s.from;
+      const to = s.to > L - 1e-6 ? L + ext : s.to;
+      const m = new THREE.Mesh(boxGeo, wMat);
+      placeAlong(m, w, from, to, s.bottom, s.top, w.thickness);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      m.userData = { seg: { bottom: s.bottom, top: s.top } satisfies SegmentData, kind: 'wall', id: w.id };
+      g.add(m);
+      // Dark cap on top for a crisp architectural look when cut.
+      const cap = new THREE.Mesh(boxGeo, capMat);
+      placeAlong(cap, w, from, to, s.top - 0.004, s.top + 0.002, w.thickness + 0.002);
+      cap.userData = { cap: true, seg: { bottom: s.bottom, top: s.top } satisfies SegmentData };
+      g.add(cap);
+    }
+
+    for (const o0 of p.openings.filter((o) => o.wallId === w.id)) {
+      const o = clampOpening(o0, w);
+      const s = o.offset - o.width / 2;
+      const e = o.offset + o.width / 2;
+      const head = Math.min(w.height, o.sill + o.height);
+      const ft = 0.05;
+      const mk = (mat: THREE.Material, a: number, b: number, bot: number, top: number, th: number, off = 0) => {
+        const m = new THREE.Mesh(boxGeo, mat);
+        placeAlong(m, w, a, b, bot, top, th, off);
+        m.userData = { seg: { bottom: bot, top } satisfies SegmentData, kind: 'opening', id: o.id };
+        m.castShadow = mat !== glassMat;
+        g.add(m);
+        return m;
+      };
+      // Reveal frame
+      mk(frameMat, s, s + ft, o.sill, head, w.thickness + 0.01);
+      mk(frameMat, e - ft, e, o.sill, head, w.thickness + 0.01);
+      mk(frameMat, s, e, head - ft, head, w.thickness + 0.01);
+      if (o.kind === 'window') {
+        if (o.sill > 0.01) mk(frameMat, s - 0.03, e + 0.03, o.sill - 0.02, o.sill + 0.02, w.thickness + 0.08);
+        mk(frameMat, s, e, o.sill, o.sill + ft, w.thickness + 0.01);
+        mk(glassMat, s + ft, e - ft, o.sill + ft, head - ft, 0.02);
+        if (o.width > 1.1) mk(frameMat, o.offset - 0.025, o.offset + 0.025, o.sill + ft, head - ft, 0.06);
+      } else {
+        // Door leaf, opened ~80° around its hinge.
+        const leafW = o.width - 2 * ft;
+        const hinge = new THREE.Group();
+        const d = wallDir(w);
+        const n = wallNormal(w);
+        const side = o.flip ? -1 : 1;
+        const hx = s + ft;
+        hinge.position.set(w.a.x + d.x * hx + n.x * side * (w.thickness / 2), 0, w.a.y + d.y * hx + n.y * side * (w.thickness / 2));
+        hinge.rotation.y = -Math.atan2(d.y, d.x) - side * (Math.PI / 180) * 80;
+        const leaf = new THREE.Mesh(boxGeo, doorMat);
+        leaf.scale.set(leafW, head - ft - 0.01, 0.04);
+        leaf.position.set(leafW / 2, (head - ft) / 2, side * 0.02);
+        leaf.castShadow = true;
+        leaf.userData = { seg: { bottom: 0, top: head - ft } satisfies SegmentData };
+        const handle = new THREE.Mesh(boxGeo, stdMat('#8f8a84', 0.3, 0.6));
+        handle.scale.set(0.12, 0.02, 0.06);
+        handle.position.set(leafW - 0.08, 1.02, side * 0.02);
+        hinge.add(leaf, handle);
+        hinge.userData = { door: true };
+        g.add(hinge);
+      }
+    }
+
+    root.add(g);
+    walls.push({ wall: w, group: g, mid: { x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 }, normal: wallNormal(w), cut: 1 });
+  }
+
+  for (const f of p.furniture) {
+    const g = buildFurniture(f);
+    root.add(g);
+    furniture.push(g);
+  }
+
+  const box = new THREE.Box3();
+  for (const o of [...floors, ...walls.map((w) => w.group), ...furniture]) box.expandByObject(o);
+  const center = box.isEmpty() ? new THREE.Vector3() : box.getCenter(new THREE.Vector3());
+  const radius = box.isEmpty() ? 5 : Math.max(2, box.getSize(new THREE.Vector3()).length() / 2);
+  return { root, walls, floors, ceilings, furniture, center, radius, height: maxH || 2.6 };
+}
+
+/**
+ * Lowers a wall group to `cutHeight` (dollhouse view): pieces fully above are hidden,
+ * others are clipped to the new height.
+ */
+export function applyWallCut(entry: WallEntry, cutHeight: number) {
+  entry.group.traverse((o) => {
+    if (o.userData?.door) {
+      o.visible = cutHeight > 1.9;
+      return;
+    }
+    const seg = o.userData?.seg as WallSegment | SegmentData | undefined;
+    if (!seg || !(o instanceof THREE.Mesh) || o.parent !== entry.group) return;
+    if (o.userData.base === undefined) o.userData.base = { y: o.position.y, sy: o.scale.y };
+    const base = o.userData.base as { y: number; sy: number };
+    if (o.userData.cap) {
+      const top = Math.min(seg.top, cutHeight);
+      o.visible = seg.bottom < cutHeight - 0.01;
+      o.position.y = top - 0.001;
+      return;
+    }
+    if (seg.bottom >= cutHeight - 0.01) {
+      o.visible = false;
+      return;
+    }
+    o.visible = true;
+    const top = Math.min(seg.top, cutHeight);
+    const h = top - seg.bottom;
+    o.scale.y = (base.sy * h) / (seg.top - seg.bottom);
+    o.position.y = seg.bottom + h / 2;
+  });
+}
