@@ -4,6 +4,7 @@ import { clampOpening, formatArea, polygonArea, totalArea, uid, wallLength } fro
 import { useEditor, useFloor } from '../model/store';
 import type { Floor, FloorMaterial, Project, Room } from '../model/types';
 import { Icon } from './Icon';
+import { SiteSection } from './SiteSection';
 
 function NumberField({
   label,
@@ -362,6 +363,7 @@ function ProjectSettings({ project, floor, isMobile }: { project: Project; floor
         />
         <p className="muted">Gilt für alle Wände dieser Etage. Treppen passen ihre Höhe automatisch an.</p>
       </div>
+      <SiteSection project={project} />
       <div className="section">
         <h4 className="eyebrow">Neue Wände</h4>
         <NumberField label="Wandstärke" value={s.wallThickness} min={0.04} max={0.8} onCommit={(v) => set({ wallThickness: v })} />

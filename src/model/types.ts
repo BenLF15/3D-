@@ -151,6 +151,17 @@ export interface Floor {
   underlay?: Underlay;
 }
 
+/** Where the building stands; used for the map ground, neighbours and the sun. */
+export interface Site {
+  lat: number;
+  lon: number;
+  label: string;
+  /** Compass bearing (degrees, clockwise from north) of the plan's "up" direction. */
+  north: number;
+  ground: 'map' | 'satellite' | 'none';
+  neighbors: boolean;
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -159,6 +170,7 @@ export interface Project {
   settings: Settings;
   /** Bottom to top. Always at least one. */
   floors: Floor[];
+  site?: Site;
 }
 
 export type Selection =

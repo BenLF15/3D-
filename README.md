@@ -17,7 +17,7 @@ Die App ist eine Neuentwicklung auf Basis des Überarbeitungsplans in [`UEBERARB
   - Wände als Linienzug zeichnen. Wer zum Startpunkt zurückkehrt, schließt die Form und legt einen Raum an.
   - Türen und Fenster per Tipp auf eine Wand setzen und entlang der Wand verschieben.
   - Wände parallel verschieben und Endpunkte ziehen. Angrenzende Wände und Räume wandern mit.
-  - Möbel aus einer Bibliothek mit 19 Typen platzieren, verschieben und drehen.
+  - Möbel aus einer Bibliothek mit 60 Teilen (mit Suche und Kategorien, inklusive Garten und Außenbereich) platzieren, verschieben und drehen.
   - Strecken messen.
   - Raster- und Endpunktfang, automatisches Ausrichten auf horizontal und vertikal.
   - Maßketten und Raumbeschriftungen weichen einander aus und werden bei kleinem Zoom ausgeblendet.
@@ -29,7 +29,7 @@ Die App ist eine Neuentwicklung auf Basis des Überarbeitungsplans in [`UEBERARB
   - Bodenbeläge, Fenster mit Glas und Rahmen, geöffnete Türblätter, weiche Schatten.
   - Objekte lassen sich direkt im 3D-Bild antippen und bearbeiten.
 - **Begehung:**
-  - Der Start liegt in der Mitte des Wohnzimmers bzw. des größten Raums, auf 1,65 m Augenhöhe.
+  - Der Start liegt draußen vor der Haustür, mit Blick auf den Eingang. Der Knopf „Zur Haustür“ führt jederzeit dorthin zurück.
   - Steuerung mit WASD, Pfeiltasten oder Joystick. Ziehen dreht die Blickrichtung.
   - Ein Tipp auf den Boden lässt einen dorthin laufen.
   - Wände sind fest, Türen sind Durchgänge.
@@ -54,6 +54,16 @@ Im Panel „KI“ (und auf der Startseite über „Aus Foto erkennen“). Alles 
 - **Optional: KI-Modell im Browser.** Unter Einstellungen lässt sich ein freies Sprachmodell (Qwen 2.5, 1,5 Mrd. Parameter, ca. 1 GB einmaliger Download) einschalten. Es läuft lokal über WebGPU (iPadOS 26 und neuer, Chrome, Edge) und versteht freie Beschreibungen und Einrichtungswünsche besser. Die Geometrie kommt immer aus den lokalen Verfahren.
 
 Grenzen: Schräg fotografierte Pläne, nur als Umriss gezeichnete Wände und nicht rechtwinklige Grundrisse werden schlecht erkannt.
+
+## Standort und Umgebung
+
+In den Projekteinstellungen unter „Standort & Umgebung“ lässt sich eine Adresse suchen (OpenStreetMap Nominatim) oder der GPS-Standort des Geräts übernehmen. Mit der Ausrichtung („Plan-Oben zeigt nach …“) wird das Haus gedreht, bis es auf dem Luftbild passt. In 3D erscheinen dann:
+
+- der echte Boden als **Luftbild** (Esri World Imagery) oder **Karte** (OpenStreetMap),
+- **Nachbarhäuser** als 3D-Blöcke aus OpenStreetMap, mit Höhen aus Geschosszahl oder Höhenangabe,
+- ein **Himmel** mit **Sonnenstand** für Ort, Monat und Uhrzeit, samt passendem Schattenwurf (Regler „Sonne“).
+
+Links öffnen den Standort in Google Maps, Google Earth und OpenStreetMap. Google Maps lässt sich nicht kostenlos direkt einbinden, deshalb nutzt die App freie Kartendienste. Die Quellen stehen in der 3D-Ansicht. Im Plan zeigt ein Nordpfeil die Himmelsrichtung.
 
 ## Synchronisierung zwischen Geräten
 
@@ -101,6 +111,7 @@ src/
   model/        Datentypen, Geometrie, Wandaufbau, Beispielprojekte, Treppen, Speicherung, Zustand (zustand)
   ai/           Bilderkennung, Grundriss-Generator, Einrichtungsregeln, optionales Browser-Sprachmodell (WebLLM)
   sync/         Synchronisierung über ein privates GitHub-Gist
+  geo/          Adresssuche, Kartenkacheln, Nachbarhäuser (OpenStreetMap), Sonnenstand
   components/   Archiv, Editor, Etagenleiste, Grundriss (SVG), Inspektor, Möbelbibliothek, KI-Panel, Einstellungen, 3D-Viewer, Joystick
   three/        3D-Modell aus dem Projekt erzeugen, Möbel-Modelle, prozedurale Materialien
   styles/       Designsystem (CSS-Variablen, hell und dunkel)

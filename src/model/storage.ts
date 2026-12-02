@@ -1,4 +1,4 @@
-import type { Floor, Project } from './types';
+import type { Floor, Project, Site } from './types';
 import { sampleProject } from './sample';
 
 const INDEX_KEY = 'hs3d.index.v1';
@@ -151,7 +151,16 @@ export function normalizeProject(raw: unknown): Project {
     updatedAt: r.updatedAt ?? now,
     settings,
     floors,
+    ...(validSite(r.site) ? { site: { ...SITE_DEFAULTS, ...(r.site as Partial<Site>), lat: r.site.lat, lon: r.site.lon } } : {}),
   };
+}
+
+const SITE_DEFAULTS = { label: '', north: 0, ground: 'map' as const, neighbors: true };
+
+function validSite(s: unknown): s is NonNullable<Project['site']> {
+  if (!s || typeof s !== 'object') return false;
+  const v = s as Record<string, unknown>;
+  return typeof v.lat === 'number' && typeof v.lon === 'number' && Math.abs(v.lat) <= 90 && Math.abs(v.lon) <= 180;
 }
 
 export function downloadFile(name: string, data: Blob) {
