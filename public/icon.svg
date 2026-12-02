@@ -1,1 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#24211F"/><path d="M14 46V20h20v26M34 30h16v16H14" fill="none" stroke="#FBF9F6" stroke-width="4" stroke-linejoin="round"/><rect x="38" y="34" width="8" height="8" fill="#C27A4B"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#24211F"/>
+  <ellipse cx="256" cy="404" rx="150" ry="26" fill="#000" opacity=".28"/>
+  <!-- walls -->
+  <path d="M136 220 256 280v120l-120-60z" fill="#F3EEE6"/>
+  <path d="M256 280 376 220v120l-120 60z" fill="#D6CBBC"/>
+  <!-- hip roof -->
+  <path d="M120 222 256 104 256 290z" fill="#D2864F"/>
+  <path d="M256 104 392 222 256 290z" fill="#A8613A"/>
+  <!-- door and window -->
+  <path d="M182 363 210 377v-62l-28-14z" fill="#24211F"/>
+  <path d="M296 330 344 306v-42l-48 24z" fill="#9FC4D8"/>
+  <path d="M320 318v-42M296 309l48-24" stroke="#D6CBBC" stroke-width="5"/>
+</svg>
