@@ -139,6 +139,182 @@ export function FurnitureSymbol({ type, w, d, color }: { type: FurnitureType; w:
         </g>
       );
     }
+    case 'cornerSofa': {
+      const depth = 0.9;
+      const back = 0.22;
+      const outline = `M ${x} ${y} H ${-x} V ${y + depth} H ${x + depth} V ${-y} H ${x} Z`;
+      return (
+        <g>
+          <path d={outline} fill={color} stroke={stroke} strokeWidth={1.2} vectorEffect="non-scaling-stroke" />
+          <path d={`M ${x} ${y + back} H ${-x} M ${x + back} ${y} V ${-y}`} {...sw} />
+        </g>
+      );
+    }
+    case 'roundTable':
+    case 'pouf':
+    case 'barStool':
+    case 'sideTable':
+      return <ellipse rx={w / 2} ry={d / 2} fill={color} stroke={stroke} strokeWidth={1.2} vectorEffect="non-scaling-stroke" />;
+    case 'coffeeTable':
+    case 'bench':
+    case 'nightstand':
+      return body;
+    case 'sideboard':
+    case 'dresser':
+    case 'bookcase':
+    case 'filingCabinet':
+    case 'tallCabinet':
+    case 'bathCabinet': {
+      const n = Math.max(1, Math.round(w / 0.45));
+      return (
+        <g>
+          {body}
+          {Array.from({ length: n - 1 }, (_, i) => (
+            <line key={i} x1={x + ((i + 1) * w) / n} y1={y} x2={x + ((i + 1) * w) / n} y2={-y} {...sw} />
+          ))}
+        </g>
+      );
+    }
+    case 'fireplace':
+      return (
+        <g>
+          {body}
+          <path d={`M ${x + w * 0.2} ${-y} Q 0 ${y + d * 0.2} ${-x - w * 0.2} ${-y}`} fill="#e07b39" opacity={0.8} />
+        </g>
+      );
+    case 'piano':
+      return (
+        <g>
+          {body}
+          <rect x={x + 0.05} y={-y - d * 0.35} width={w - 0.1} height={d * 0.2} fill="#fff" {...{ stroke, strokeWidth: 1, vectorEffect: 'non-scaling-stroke' }} />
+        </g>
+      );
+    case 'crib':
+    case 'bunkBed':
+      return (
+        <g>
+          {body}
+          <rect x={x + 0.05} y={y + 0.05} width={w - 0.1} height={d - 0.1} {...sw} />
+          {type === 'bunkBed' && <line x1={x} y1={y} x2={-x} y2={-y} {...sw} />}
+        </g>
+      );
+    case 'vanity':
+    case 'kitchenIsland':
+      return (
+        <g>
+          {body}
+          <line x1={x + 0.04} y1={y + 0.04} x2={-x - 0.04} y2={y + 0.04} {...sw} />
+        </g>
+      );
+    case 'officeChair':
+      return (
+        <g>
+          <circle r={Math.min(w, d) / 2} fill={color} opacity={0.35} />
+          <rect x={-0.24} y={-0.22} width={0.48} height={0.46} rx={0.06} fill={color} stroke={stroke} strokeWidth={1} vectorEffect="non-scaling-stroke" />
+          <line x1={-0.22} y1={y + 0.1} x2={0.22} y2={y + 0.1} {...sw} />
+        </g>
+      );
+    case 'kitchenL': {
+      const kd = 0.62;
+      return (
+        <g>
+          <path d={`M ${x} ${y} H ${-x} V ${y + kd} H ${x + kd} V ${-y} H ${x} Z`} fill={color} stroke={stroke} strokeWidth={1.2} vectorEffect="non-scaling-stroke" />
+          <circle cx={x + kd / 2} cy={0.2} r={0.12} {...sw} />
+          <circle cx={x + kd / 2} cy={0.55} r={0.12} {...sw} />
+          <rect x={-x - 0.85} y={y + 0.1} width={0.5} height={0.4} rx={0.05} {...sw} />
+        </g>
+      );
+    }
+    case 'doubleSink':
+      return (
+        <g>
+          {body}
+          <ellipse cx={-w * 0.24} cy={0.03} rx={w * 0.14} ry={d * 0.3} {...sw} />
+          <ellipse cx={w * 0.24} cy={0.03} rx={w * 0.14} ry={d * 0.3} {...sw} />
+        </g>
+      );
+    case 'washer':
+    case 'dryer':
+      return (
+        <g>
+          {body}
+          <circle r={Math.min(w, d) * 0.3} {...sw} />
+        </g>
+      );
+    case 'radiator':
+    case 'towelRadiator':
+    case 'mirror':
+    case 'wallArt':
+      return <rect x={x} y={y} width={w} height={Math.max(d, 0.04)} fill={color} stroke={stroke} strokeWidth={1.2} vectorEffect="non-scaling-stroke" />;
+    case 'pendant':
+      return (
+        <g>
+          <circle r={Math.min(w, d) / 2} fill="none" stroke={stroke} strokeWidth={1} strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />
+          <circle r={0.05} fill={stroke} />
+        </g>
+      );
+    case 'aquarium':
+      return (
+        <g>
+          {body}
+          <rect x={x + 0.03} y={y + 0.03} width={w - 0.06} height={d - 0.06} fill="#7fb8d0" opacity={0.6} />
+        </g>
+      );
+    case 'bicycle':
+      return (
+        <g>
+          <line x1={0} y1={y + 0.1} x2={0} y2={-y - 0.1} stroke={color} strokeWidth={3} vectorEffect="non-scaling-stroke" />
+          <line x1={-w / 2} y1={y + 0.35} x2={w / 2} y2={y + 0.35} stroke={stroke} strokeWidth={2} vectorEffect="non-scaling-stroke" />
+        </g>
+      );
+    case 'tree':
+    case 'bush':
+      return (
+        <g>
+          <circle r={Math.min(w, d) / 2} fill={color} opacity={0.75} stroke={stroke} strokeWidth={1} vectorEffect="non-scaling-stroke" />
+          <circle r={Math.min(w, d) / 3.2} fill="none" {...{ stroke, strokeWidth: 0.8, vectorEffect: 'non-scaling-stroke' as const }} opacity={0.5} />
+          {type === 'tree' && <circle r={0.12} fill="#6b4f3a" />}
+        </g>
+      );
+    case 'hedge':
+      return <rect x={x} y={y} width={w} height={d} rx={d / 2} fill={color} opacity={0.85} stroke={stroke} strokeWidth={1} vectorEffect="non-scaling-stroke" />;
+    case 'car':
+      return (
+        <g>
+          <rect x={x} y={y} width={w} height={d} rx={0.35} fill={color} stroke={stroke} strokeWidth={1.2} vectorEffect="non-scaling-stroke" />
+          <rect x={x + 0.12} y={y + d * 0.28} width={w - 0.24} height={d * 0.42} rx={0.15} fill="#2c3a44" opacity={0.7} />
+        </g>
+      );
+    case 'lounger':
+      return (
+        <g>
+          {body}
+          <line x1={x} y1={y + d * 0.35} x2={-x} y2={y + d * 0.35} {...sw} />
+        </g>
+      );
+    case 'parasol':
+      return (
+        <g>
+          <polygon points={Array.from({ length: 8 }, (_, i) => `${(Math.cos((i * Math.PI) / 4) * w) / 2},${(Math.sin((i * Math.PI) / 4) * d) / 2}`).join(' ')} fill={color} opacity={0.8} stroke={stroke} strokeWidth={1} vectorEffect="non-scaling-stroke" />
+          {Array.from({ length: 4 }, (_, i) => (
+            <line key={i} x1={(Math.cos((i * Math.PI) / 4) * w) / 2} y1={(Math.sin((i * Math.PI) / 4) * d) / 2} x2={(-Math.cos((i * Math.PI) / 4) * w) / 2} y2={(-Math.sin((i * Math.PI) / 4) * d) / 2} {...sw} />
+          ))}
+        </g>
+      );
+    case 'bbq':
+      return (
+        <g>
+          {body}
+          <rect x={x + w * 0.2} y={y + 0.05} width={w * 0.6} height={d - 0.1} {...sw} />
+        </g>
+      );
+    case 'pool':
+      return (
+        <g>
+          <rect x={x} y={y} width={w} height={d} rx={0.2} fill="#e9e3da" stroke={stroke} strokeWidth={1.2} vectorEffect="non-scaling-stroke" />
+          <rect x={x + 0.15} y={y + 0.15} width={w - 0.3} height={d - 0.3} rx={0.12} fill={color} />
+        </g>
+      );
     case 'rug':
       return <rect x={x} y={y} width={w} height={d} rx={0.05} fill={color} opacity={0.8} stroke={stroke} strokeWidth={1} strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />;
     default:

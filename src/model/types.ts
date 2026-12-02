@@ -59,7 +59,54 @@ export type FurnitureType =
   | 'plant'
   | 'lamp'
   | 'rug'
-  | 'stairs';
+  | 'stairs'
+  // living
+  | 'cornerSofa'
+  | 'coffeeTable'
+  | 'sideTable'
+  | 'sideboard'
+  | 'bookcase'
+  | 'pouf'
+  | 'fireplace'
+  | 'piano'
+  // sleeping
+  | 'nightstand'
+  | 'dresser'
+  | 'crib'
+  | 'bunkBed'
+  | 'vanity'
+  // dining & work
+  | 'roundTable'
+  | 'bench'
+  | 'barStool'
+  | 'officeChair'
+  | 'filingCabinet'
+  // kitchen
+  | 'kitchenIsland'
+  | 'kitchenL'
+  | 'tallCabinet'
+  // bath & utility
+  | 'doubleSink'
+  | 'washer'
+  | 'dryer'
+  | 'towelRadiator'
+  | 'bathCabinet'
+  // decor & tech
+  | 'radiator'
+  | 'mirror'
+  | 'wallArt'
+  | 'pendant'
+  | 'aquarium'
+  | 'bicycle'
+  // outdoor
+  | 'tree'
+  | 'bush'
+  | 'hedge'
+  | 'car'
+  | 'lounger'
+  | 'parasol'
+  | 'bbq'
+  | 'pool';
 
 export interface Furniture {
   id: string;
