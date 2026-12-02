@@ -5,7 +5,6 @@ import { navigate } from '../router';
 import { formatArea, projectArea, projectRoomCount, uid } from '../model/geometry';
 import { emptyProject, sampleHouse, sampleProject } from '../model/sample';
 import { deleteProject, exportJSON, loadAll, normalizeProject, saveProject, storageEvents } from '../model/storage';
-import { getApiKey } from '../ai/key';
 import { scheduleSync } from '../sync/gist';
 import { openSettings, useSyncStatus } from './Settings';
 import type { Project } from '../model/types';
@@ -149,7 +148,6 @@ export function Home() {
                 } catch {
                   /* ignore */
                 }
-                if (!getApiKey()) openSettings('ai');
                 create(p);
               }}>
               <span className="ico">

@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { getApiKey, setApiKey } from '../ai/key';
+import { MODEL_LABEL, MODEL_SIZE, deleteModel, isModelDownloaded, loadModel, modelEnabled, setModelEnabled, webgpuSupported } from '../ai/llm';
 import { connectSync, disconnectSync, getSyncConfig, getSyncStatus, subscribeSync, syncNow } from '../sync/gist';
 import { useTheme, type Theme } from '../theme';
 import { Icon } from './Icon';
@@ -26,8 +26,6 @@ function since(ts?: number) {
 export function SettingsDialog() {
   const [open, setOpen] = useState<Section | null>(null);
   const { theme, setTheme } = useTheme();
-  const [key, setKey] = useState('');
-  const [hasKey, setHasKey] = useState(!!getApiKey());
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -38,7 +36,6 @@ export function SettingsDialog() {
     const on = (e: Event) => {
       setOpen((e as CustomEvent<Section>).detail);
       setMsg(null);
-      setHasKey(!!getApiKey());
     };
     window.addEventListener('hs3d-open-settings', on);
     return () => window.removeEventListener('hs3d-open-settings', on);
@@ -53,8 +50,6 @@ export function SettingsDialog() {
   }, [open]);
 
   if (!open) return null;
-
-  const changed = () => window.dispatchEvent(new Event('hs3d-settings'));
 
   return (
     <div className="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && setOpen(null)}>
@@ -86,49 +81,7 @@ export function SettingsDialog() {
             </div>
           </section>
 
-          <section id="settings-ai" className="section">
-            <h4 className="eyebrow">KI (Claude von Anthropic)</h4>
-            <p className="muted">
-              Für Grundrisserkennung und Einrichtungsvorschläge. Der Schlüssel wird nur in diesem Browser gespeichert und direkt an die Anthropic-API gesendet. Die Kosten werden über dein
-              Anthropic-Konto abgerechnet. Einen Schlüssel bekommst du unter{' '}
-              <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noreferrer">
-                console.anthropic.com
-              </a>
-              .
-            </p>
-            {hasKey ? (
-              <div className="row-actions">
-                <span className="pill ok">
-                  <Icon name="sparkle" size={14} /> Schlüssel hinterlegt
-                </span>
-                <button
-                  className="btn sm danger"
-                  onClick={() => {
-                    setApiKey('');
-                    setHasKey(false);
-                    changed();
-                  }}>
-                  Entfernen
-                </button>
-              </div>
-            ) : (
-              <form
-                className="row-actions"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!key.trim()) return;
-                  setApiKey(key);
-                  setKey('');
-                  setHasKey(true);
-                  changed();
-                }}>
-                <input className="text-input" type="password" autoComplete="off" placeholder="sk-ant-…" value={key} onChange={(e) => setKey(e.target.value)} aria-label="Anthropic-API-Schlüssel" />
-                <button className="btn primary sm" type="submit" disabled={!key.trim()}>
-                  Speichern
-                </button>
-              </form>
-            )}
-          </section>
+          <LocalModelSection />
 
           <section id="settings-sync" className="section">
             <h4 className="eyebrow">Synchronisierung zwischen Geräten</h4>
@@ -207,10 +160,98 @@ export function SettingsDialog() {
             )}
           </section>
           <p className="muted" style={{ fontSize: 12 }}>
-            Schlüssel und Token liegen unverschlüsselt im Speicher dieses Browsers. Auf geteilten Geräten nach der Nutzung entfernen.
+            Der GitHub-Token liegt unverschlüsselt im Speicher dieses Browsers. Auf geteilten Geräten nach der Nutzung entfernen.
           </p>
         </div>
       </div>
     </div>
+  );
+}
+
+/** Optional in-browser language model: on/off, download, delete. */
+function LocalModelSection() {
+  const [on, setOn] = useState(modelEnabled);
+  const [state, setState] = useState<'unknown' | 'missing' | 'ready'>('unknown');
+  const [busy, setBusy] = useState<string | null>(null);
+  const [progress, setProgress] = useState<number | null>(null);
+  const supported = webgpuSupported();
+
+  useEffect(() => {
+    if (!supported) return;
+    let live = true;
+    isModelDownloaded().then((ok) => live && setState(ok ? 'ready' : 'missing'));
+    return () => {
+      live = false;
+    };
+  }, [supported]);
+
+  const download = async () => {
+    setBusy('Wird geladen …');
+    try {
+      await loadModel((p) => setProgress(p.progress));
+      setState('ready');
+      setBusy('Bereit.');
+    } catch (e) {
+      setBusy(e instanceof Error ? e.message : String(e));
+    } finally {
+      setProgress(null);
+    }
+  };
+
+  return (
+    <section id="settings-ai" className="section">
+      <h4 className="eyebrow">KI-Modell im Browser (optional)</h4>
+      <p className="muted">
+        Grundrisserkennung und Einrichten funktionieren immer, kostenlos und offline. Zusätzlich kann ein freies Sprachmodell ({MODEL_LABEL}) direkt auf deinem Gerät laufen. Es versteht freie Beschreibungen und Wünsche besser.
+        Einmaliger Download {MODEL_SIZE}, danach offline. Es werden keine Daten gesendet.
+      </p>
+      {!supported ? (
+        <p className="muted">Dieser Browser unterstützt kein WebGPU. Auf dem iPad ab iPadOS 26 in Safari, am Computer in Chrome oder Edge.</p>
+      ) : (
+        <>
+          <div className="field">
+            <span>Modell verwenden</span>
+            <button
+              className="switch"
+              role="switch"
+              aria-checked={on}
+              aria-label="KI-Modell verwenden"
+              onClick={() => {
+                setModelEnabled(!on);
+                setOn(!on);
+              }}
+            />
+          </div>
+          <div className="field">
+            <span>Status</span>
+            <span className="muted">{state === 'ready' ? 'Heruntergeladen' : state === 'missing' ? 'Nicht heruntergeladen' : '…'}</span>
+          </div>
+          <div className="row-actions">
+            {state !== 'ready' && (
+              <button className="btn sm primary" onClick={download} disabled={progress !== null}>
+                <Icon name="download" size={16} /> Jetzt herunterladen ({MODEL_SIZE})
+              </button>
+            )}
+            {state === 'ready' && (
+              <button
+                className="btn sm danger"
+                onClick={async () => {
+                  await deleteModel();
+                  setState('missing');
+                  setBusy('Modell gelöscht.');
+                }}>
+                <Icon name="trash" size={16} /> Modell löschen
+              </button>
+            )}
+          </div>
+          {progress !== null && <progress max={1} value={progress} style={{ width: '100%', marginTop: 10 }} />}
+          {busy && (
+            <p className="muted" role="status" style={{ marginTop: 8 }}>
+              {busy}
+            </p>
+          )}
+        </>
+      )}
+    </section>
   );
 }

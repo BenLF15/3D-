@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { cleanupOutlines } from '../../model/build';
-import { furnishToPieces, planToFloorParts } from '../apply';
+import { planToFloorParts } from '../apply';
 
 describe('cleanupOutlines', () => {
   it('merges nearly identical corners so neighbours share one edge', () => {
@@ -25,7 +25,6 @@ describe('cleanupOutlines', () => {
 
 describe('planToFloorParts', () => {
   const plan = {
-    scale_reasoning: 'labels',
     notes: '',
     rooms: [
       {
@@ -68,36 +67,5 @@ describe('planToFloorParts', () => {
 
   it('fails clearly when nothing usable was recognised', () => {
     expect(() => planToFloorParts({ ...plan, rooms: [] }, 2.5)).toThrow(/keine Räume/);
-  });
-});
-
-describe('furnishToPieces', () => {
-  const room = {
-    id: 'r',
-    name: 'Schlafzimmer',
-    color: '#fff',
-    floor: 'oak' as const,
-    points: [
-      { x: 0, y: 0 },
-      { x: 4, y: 0 },
-      { x: 4, y: 3 },
-      { x: 0, y: 3 },
-    ],
-  };
-  it('keeps pieces inside the room and normalises rotation', () => {
-    const { pieces, dropped } = furnishToPieces(
-      {
-        notes: '',
-        items: [
-          { type: 'bed', x: 2, y: 1.1, rotation: -90, width: 1.8, depth: 2.1 },
-          { type: 'wardrobe', x: 9, y: 1, rotation: 0, width: 2, depth: 0.6 },
-        ],
-      },
-      room,
-    );
-    expect(dropped).toBe(1);
-    expect(pieces).toHaveLength(1);
-    expect(pieces[0].rotation).toBe(270);
-    expect(pieces[0].name).toBe('Doppelbett');
   });
 });
