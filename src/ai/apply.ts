@@ -1,8 +1,8 @@
 import { cleanupOutlines, openingAt, wallsFromRooms } from '../model/build';
-import { CATALOG, ROOM_COLORS } from '../model/catalog';
-import { pointInPolygon, polygonArea, signedArea, snap, uid } from '../model/geometry';
-import type { Floor, FloorMaterial, Furniture, Room } from '../model/types';
-import type { FurnishResult, RecognizedPlan } from './claude';
+import { ROOM_COLORS } from '../model/catalog';
+import { polygonArea, signedArea, uid } from '../model/geometry';
+import type { Floor, FloorMaterial, Room } from '../model/types';
+import type { RecognizedPlan } from './types';
 
 function floorFor(name: string): FloorMaterial {
   const n = name.toLowerCase();
@@ -38,34 +38,6 @@ export function planToFloorParts(plan: RecognizedPlan, height: number) {
     ...plan.windows.map((w) => openingAt(walls, shift(w), 'window', Math.min(Math.max(w.width, 0.4), 4), { tolerance: 0.4 })),
   ].filter((o): o is NonNullable<typeof o> => !!o);
   return { rooms, walls, openings, skipped: plan.doors.length + plan.windows.length - openings.length };
-}
-
-/** Converts suggested pieces into furniture, dropping any that would sit outside the room. */
-export function furnishToPieces(result: FurnishResult, room: Room): { pieces: Furniture[]; dropped: number } {
-  const pieces: Furniture[] = [];
-  let dropped = 0;
-  for (const it of result.items) {
-    const c = CATALOG.find((x) => x.type === it.type);
-    if (!c || !pointInPolygon({ x: it.x, y: it.y }, room.points)) {
-      dropped++;
-      continue;
-    }
-    const w = it.width > 0.1 && it.width < 6 ? it.width : c.w;
-    const d = it.depth > 0.1 && it.depth < 6 ? it.depth : c.d;
-    pieces.push({
-      id: uid('f'),
-      type: c.type,
-      name: c.name,
-      x: snap(it.x, 0.01),
-      y: snap(it.y, 0.01),
-      w: snap(w, 0.01),
-      d: snap(d, 0.01),
-      h: c.h,
-      rotation: ((Math.round(it.rotation) % 360) + 360) % 360,
-      color: c.color,
-    });
-  }
-  return { pieces, dropped };
 }
 
 export function replaceFloorContent(f: Floor, parts: ReturnType<typeof planToFloorParts>) {

@@ -44,14 +44,16 @@ Die App ist eine Neuentwicklung auf Basis des Überarbeitungsplans in [`UEBERARB
   - Export als JSON und als 3D-Bild (PNG).
   - Dark Mode, der dem System folgt oder sich manuell umschalten lässt.
 
-## KI-Funktionen
+## KI-Funktionen (kostenlos, auf dem Gerät)
 
-Im Panel „KI“ (und auf der Startseite über „Aus Foto erkennen“):
+Im Panel „KI“ (und auf der Startseite über „Aus Foto erkennen“). Alles läuft im Browser, ohne Konto, ohne API-Schlüssel und ohne dass Bilder das Gerät verlassen.
 
-- **Grundriss erkennen:** Foto, Scan oder Exposé hochladen, optional mit Wohnfläche und Hinweisen. Ohne Bild entwirft die KI einen Grundriss aus einer Beschreibung. Das Ergebnis ersetzt die aktuelle Etage oder wird als neue Etage angelegt. Räume, Wände, Türen und Fenster lassen sich danach normal bearbeiten, und Rückgängig nimmt alles zurück.
-- **Raum einrichten:** Raum wählen, Wünsche eintragen, auf Wunsch vorhandene Möbel behalten. Die KI berücksichtigt Türen, Fenster und Laufwege.
+- **Grundriss aus Bild:** Eine eigene Bilderkennung findet Wände, Räume, Türen und Fenster in geraden, kontrastreichen Plänen (Scan, Exposé, Screenshot). Mit der Wohnfläche als Angabe stimmen die Maße. Raumnamen werden geschätzt.
+- **Grundriss aus Beschreibung:** Aus Angaben wie „3-Zimmer-Wohnung, 75 m², offene Küche, Gäste-WC“ entsteht ein Raumprogramm und daraus ein Grundriss mit Flur, Türen und Fenstern.
+- **Raum einrichten:** Regeln je Raumtyp platzieren Möbel an Wänden und im Raum. Türschwenkbereiche bleiben frei, hohe Möbel stehen nicht vor Fenstern, und Sofa und Fernseher stehen sich gegenüber. Wünsche wie „Esstisch für 6, ohne Fernseher“ werden berücksichtigt.
+- **Optional: KI-Modell im Browser.** Unter Einstellungen lässt sich ein freies Sprachmodell (Qwen 2.5, 1,5 Mrd. Parameter, ca. 1 GB einmaliger Download) einschalten. Es läuft lokal über WebGPU (iPadOS 26 und neuer, Chrome, Edge) und versteht freie Beschreibungen und Einrichtungswünsche besser. Die Geometrie kommt immer aus den lokalen Verfahren.
 
-Die App nutzt Claude Opus 5.5 über die Anthropic-API mit strukturierter Ausgabe. Weil die App ohne eigenen Server läuft, braucht sie deinen eigenen API-Schlüssel (Einstellungen → KI). Der Schlüssel liegt nur im Browser, und die Kosten laufen über dein Anthropic-Konto. Lehnt das Modell eine Anfrage ab, versucht die API es automatisch mit einem Ersatzmodell (Server-Side Fallback).
+Grenzen: Schräg fotografierte Pläne, nur als Umriss gezeichnete Wände und nicht rechtwinklige Grundrisse werden schlecht erkannt.
 
 ## Synchronisierung zwischen Geräten
 
@@ -97,7 +99,7 @@ Einmalig einrichten: *Settings → Pages → Build and deployment → Source: Gi
 ```
 src/
   model/        Datentypen, Geometrie, Wandaufbau, Beispielprojekte, Treppen, Speicherung, Zustand (zustand)
-  ai/           Claude-Anbindung (Grundrisserkennung, Einrichtung) und Umwandlung der Ergebnisse
+  ai/           Bilderkennung, Grundriss-Generator, Einrichtungsregeln, optionales Browser-Sprachmodell (WebLLM)
   sync/         Synchronisierung über ein privates GitHub-Gist
   components/   Archiv, Editor, Etagenleiste, Grundriss (SVG), Inspektor, Möbelbibliothek, KI-Panel, Einstellungen, 3D-Viewer, Joystick
   three/        3D-Modell aus dem Projekt erzeugen, Möbel-Modelle, prozedurale Materialien
@@ -109,6 +111,6 @@ Alle Längen sind in Metern angegeben. Plan-Koordinaten (x, y) werden in 3D zu (
 ## Grenzen
 
 - Treppen sind gerade Läufe. Podest- und Wendeltreppen gibt es noch nicht.
-- Die KI-Erkennung liefert einen Entwurf. Maße bitte prüfen, besonders bei Fotos ohne Maßangaben.
-- Schlüssel und Token liegen unverschlüsselt im Browserspeicher. Auf geteilten Geräten nach der Nutzung entfernen.
+- Die Erkennung liefert einen Entwurf. Maße bitte prüfen; ohne Angabe der Wohnfläche wird der Maßstab geschätzt.
+- Der GitHub-Token liegt unverschlüsselt im Browserspeicher. Auf geteilten Geräten nach der Nutzung entfernen.
 - Bei gleichzeitiger Bearbeitung desselben Projekts auf zwei Geräten bleibt nur die neuere Fassung erhalten; es gibt keine Zusammenführung einzelner Änderungen.
