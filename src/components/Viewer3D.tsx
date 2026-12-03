@@ -6,9 +6,9 @@ import { centroid, floorBounds, floorElevation, polygonArea, pointInPolygon, pro
 import { useEditor } from '../model/store';
 import type { Floor, Vec2 } from '../model/types';
 import { applyWallCut, buildModel, type BuiltModel } from '../three/buildModel';
-import { LAYER, SiteEnvironment, flatLayer, type SurroundingsStatus } from '../three/environment';
+import { LAYER, SiteEnvironment, flatLayer, type PlacementInfo, type SurroundingsStatus } from '../three/environment';
 import { DEFAULT_SITE, dateFor, dayOfYear } from '../geo/geo';
-import { alignSite } from '../geo/align';
+import { placeSite } from '../geo/place';
 import { SunControl } from './SunControl';
 import { useTheme } from '../theme';
 import { Icon } from './Icon';
@@ -88,6 +88,10 @@ export function Viewer3D() {
   const selection = useEditor((s) => s.selection);
   const { dark } = useTheme();
   const [envStatus, setEnvStatus] = useState<SurroundingsStatus>('off');
+  /** Flat inside a real building: walk starts in the hall, no garden. */
+  const [inFlat, setInFlat] = useState(false);
+  const inFlatRef = useRef(false);
+  const extraWalls = useRef<{ a: Vec2; b: Vec2; r: number }[]>([]);
   const [preset, setPreset] = useState<ViewPreset>('persp');
   const [wallMode, setWallMode] = useState<WallMode>('auto');
   const [room, setRoom] = useState<string | null>(null);
@@ -178,6 +182,7 @@ export function Viewer3D() {
           if (ctxRef.current) ctxRef.current.dirty = ctxRef.current.shadows = true;
         },
         (s) => setEnvStatus(s),
+        (info) => applyPlacement(info),
       ),
       hemi,
     };
@@ -317,7 +322,7 @@ export function Viewer3D() {
           }
           // Collision: push out of walls (two passes for corners).
           for (let pass = 0; pass < 2; pass++) {
-            for (const s of collRef.current[w.floor] ?? []) {
+            for (const s of [...(collRef.current[w.floor] ?? []), ...extraWalls.current]) {
               const pr = projectOnSegment({ x: w.pos.x, y: w.pos.z }, s.a, s.b);
               const min = s.r + RADIUS;
               if (pr.distance < min) {
@@ -362,7 +367,7 @@ export function Viewer3D() {
         if (now - roomCheck > 250) {
           roomCheck = now;
           const r = st ? null : P.floors[w.floor].rooms.find((q) => pointInPolygon({ x: w.pos.x, y: w.pos.z }, q.points));
-          setRoom(st ? 'Treppe' : (r?.name ?? (w.floor === 0 ? 'Draußen' : null)));
+          setRoom(st ? 'Treppe' : (r?.name ?? (w.floor === 0 ? (inFlatRef.current ? 'Hausflur' : 'Draußen') : null)));
         }
       } else {
         if (ctx.tween) {
@@ -566,24 +571,24 @@ export function Viewer3D() {
     // The orbit camera stays around the plot.
     const diag = Math.hypot(plot.maxX - plot.minX, plot.maxY - plot.minY);
     ctx.controls.maxDistance = Math.max(25, diag * 1.4);
-    void ctx.env.update(site, origin, f0.rooms.map((r) => r.points), plot);
+    void ctx.env.update(site, origin, f0.rooms.map((r) => r.points), plot, project.floors);
   }, [site, project.floors, margin, fence]);
 
-  // Locations set before the automatic comparison existed are aligned with the real building once.
+  // Locations set before the fitting into the surroundings existed are fitted once.
   useEffect(() => {
-    if (!site || (site.v ?? 0) >= 3 || site.ground === 'none') return;
+    if (!site || (site.v ?? 0) >= 4 || site.ground === 'none') return;
     let live = true;
-    const base = { lat: site.lat, lon: site.lon, north: site.north };
-    alignSite(project.floors[0], base)
+    const base = { lat: site.lat, lon: site.lon, north: site.north, kind: site.kind };
+    placeSite(project, base)
       .then(({ result }) => {
         if (!live) return;
         const cur = useEditor.getState().project?.site;
         // Only if nobody changed the location meanwhile.
         if (!cur || cur.lat !== base.lat || cur.lon !== base.lon) return;
         useEditor.getState().apply((d) => {
-          if (d.site) Object.assign(d.site, result ? { lat: result.lat, lon: result.lon, north: result.north } : {}, { v: 3 });
+          if (d.site) Object.assign(d.site, result ? { lat: result.lat, lon: result.lon, north: result.north, mode: result.mode, level: result.level, hostLevels: result.hostLevels } : {}, { v: 4 });
         });
-        if (result) useEditor.getState().showToast('Grundriss am echten Gebäude ausgerichtet');
+        if (result) useEditor.getState().showToast(result.mode === 'flat' ? 'Wohnung in ein Gebäude der Umgebung eingepasst' : result.mode === 'house' ? 'Haus in die Straße eingepasst' : 'Auf freier Fläche platziert');
       })
       .catch(() => {
         /* offline: try again next time */
@@ -593,6 +598,21 @@ export function Viewer3D() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [site?.lat, site?.lon, site?.v]);
+
+  /** The surroundings decided where the property sits: walking frame, ground height, hall walls. */
+  function applyPlacement(info: PlacementInfo) {
+    const ctx = ctxRef.current;
+    plotRef.current = info.walkBounds;
+    extraWalls.current = info.walls.map((w) => ({ ...w, r: 0.05 }));
+    const flat = info.mode === 'flat';
+    inFlatRef.current = flat;
+    setInFlat(flat);
+    if (!ctx) return;
+    const b = info.walkBounds;
+    ctx.controls.maxDistance = Math.max(25, Math.hypot(b.maxX - b.minX, b.maxY - b.minY) * 1.4);
+    ctx.ground.position.y = info.offsetY - 0.01;
+    ctx.dirty = ctx.shadows = true;
+  }
 
   // ---------- selection outline ----------
   useEffect(() => {
@@ -617,6 +637,7 @@ export function Viewer3D() {
   useEffect(() => {
     const ctx = ctxRef.current;
     if (!ctx) return;
+    ctx.env.setWalking(mode === 'walk');
     if (mode === 'walk') {
       ctx.controls.enabled = false;
       ctx.tween = null;
@@ -676,7 +697,9 @@ export function Viewer3D() {
     const P = projectRef.current;
     const e = findEntrance(P.floors[0]);
     if (!e) return false;
-    ctx.walk.pos.set(e.door.x + e.out.x * 4.5, EYE, e.door.y + e.out.y * 4.5);
+    // In a flat the hall in front of the door is narrow; in front of a house a few steps away.
+    const d = inFlatRef.current ? 1.2 : 4.5;
+    ctx.walk.pos.set(e.door.x + e.out.x * d, EYE, e.door.y + e.out.y * d);
     ctx.walk.yaw = Math.atan2(e.out.x, e.out.y);
     ctx.walk.pitch = -0.04;
     ctx.walk.target = null;
@@ -819,7 +842,7 @@ export function Viewer3D() {
               </>
             )}
             <button className="btn" onClick={() => enterAtFrontDoor() || enterFloor(0)}>
-              <Icon name="door" size={16} /> Zur Haustür
+              <Icon name="door" size={16} /> {inFlat ? 'Zur Wohnungstür' : 'Zur Haustür'}
             </button>
             <button className="btn primary" onClick={() => useEditor.getState().setMode('3d')}>
               <Icon name="close" size={16} /> Begehung beenden

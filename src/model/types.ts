@@ -167,6 +167,13 @@ export interface Site {
   neighbors: boolean;
   /** 2 = created with the 3D surroundings available (older sites are upgraded to them once). */
   v?: number;
+  /** Flat in an existing building, house replacing a comparable one, or decide automatically. */
+  kind?: 'auto' | 'flat' | 'house';
+  /** Result of the last fitting into the surroundings. */
+  mode?: 'flat' | 'house' | 'free';
+  /** Flat: storey of the host building (0 = ground floor). */
+  level?: number;
+  hostLevels?: number;
 }
 
 export interface Project {

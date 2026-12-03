@@ -65,11 +65,16 @@ In den Projekteinstellungen unter „Standort & Umgebung“ lässt sich eine Adr
 - Photon und Nominatim werden parallel gefragt, die Treffer zusammengeführt und nach Ähnlichkeit sortiert. Bei einer Korrektur steht „Meintest du: …“ darüber.
 - Gibt es die Adresse nicht, zeigt die Suche die Straße oder den Ort („Genau diese Adresse gibt es nicht – ähnliche Treffer“).
 
-**Automatischer Abgleich mit der echten Umgebung:** Nach dem Setzen des Standorts sucht die App in den OpenStreetMap-Daten das Gebäude an dieser Stelle und vergleicht es mit dem Erdgeschoss:
-- Der Grundriss wird so gedreht, dass seine Wände parallel zum echten Gebäude laufen.
-- Welche der vier möglichen Drehungen passt, entscheiden der Formvergleich und die Haustür, die zur nächsten Straße zeigen soll.
-- Ist der Grundriss das ganze Haus, wird er genau auf das echte Gebäude gesetzt. Ist er eine Wohnung in einem größeren Haus, wird er nur ausgerichtet.
-- „Am echten Gebäude ausrichten“ wiederholt den Abgleich; die Ausrichtung lässt sich auch von Hand ändern.
+**Automatisches Einpassen in die echte Umgebung:** Nach dem Setzen des Standorts vergleicht die App den Grundriss mit den Gebäuden aus OpenStreetMap und setzt die Immobilie passend ein:
+- **Wohnung** (Projektname wie „Wohnung“, „Penthouse“ oder „Loft“, oder eine Gegend mit vielen mehrgeschossigen Häusern): Die Wohnung wird in ein passendes mehrgeschossiges Gebäude der Umgebung eingesetzt, auch wenn die Adresse auf der Straße liegt.
+  - Mehrstöckige Wohnungen kommen in ein Gebäude, in das sie von oben gesehen hineinpassen und das genug Geschosse hat.
+  - Die Fenster zeigen nach außen, die Wohnungstür zeigt ins Gebäude.
+  - Das Haus wird darunter und darüber weitergebaut; sichtbar ist nur die Wohnung.
+  - Die Begehung beginnt im Hausflur vor der Wohnungstür.
+  - Das Stockwerk lässt sich unter „Stockwerk im Gebäude“ ändern.
+- **Haus:** Ein vergleichbares Haus in der Straße wird durch das geplante Haus ersetzt. Das Grundstück reicht, soweit Platz ist, bis zu Nachbarn und Straße.
+- Gibt es kein passendes Gebäude, wird ein freier Platz neben der nächsten Straße gesucht und das Haus parallel zur Straße gedreht.
+- Unter „Art der Immobilie“ lässt sich Automatisch, Wohnung oder Haus wählen. „Neu in die Umgebung einpassen“ wiederholt den Abgleich; die Ausrichtung lässt sich auch von Hand ändern.
 
 In 3D erscheint dann die **echte Umgebung** aus OpenStreetMap:
 - Nachbarhäuser mit Putzfassaden, Fensterreihen pro Geschoss und Flach- oder Walmdach

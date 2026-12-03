@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { enToPlan, loadSurroundings, planDir, sunPosition, type Surroundings } from '../geo/geo';
-import { centroid, pointInPolygon } from '../model/geometry';
-import type { Site, Vec2 } from '../model/types';
+import polygonClipping, { type MultiPolygon, type Polygon } from 'polygon-clipping';
+import { findEntrance } from '../model/entrance';
+import { SLAB, centroid, pointInPolygon, wallDir, wallNormal } from '../model/geometry';
+import type { Floor, Site, Vec2 } from '../model/types';
 
 export interface Plot {
   /** Rectangle around the building (plan coordinates). */
@@ -12,6 +14,23 @@ export interface Plot {
   maxX: number;
   maxY: number;
   fence: boolean;
+  /** Draw lawn and kerb (false: the house stands directly in the surroundings). */
+  lawn?: boolean;
+  /** Hedge per side: top (minY), right (maxX), bottom (maxY), left (minX). */
+  edges?: [boolean, boolean, boolean, boolean];
+}
+
+/** How the property sits in the surroundings, reported to the viewer once the data are there. */
+export interface PlacementInfo {
+  mode: 'flat' | 'house' | 'free' | 'none';
+  /** The world is lowered by this much so a flat's storey is at floor level. */
+  offsetY: number;
+  /** Where one may walk (plot, or flat + hall). */
+  walkBounds: { minX: number; minY: number; maxX: number; maxY: number };
+  /** Plot after fitting it into the free space (house/free). */
+  plot: Plot | null;
+  /** Walls of the hall/stairwell around a flat (for collisions). */
+  walls: { a: Vec2; b: Vec2 }[];
 }
 
 // ---------------------------------------------------------------- procedural textures
@@ -115,6 +134,13 @@ export class SiteEnvironment {
   readonly sky = new Sky();
   readonly surroundings = new THREE.Group();
   readonly plot = new THREE.Group();
+  /** Flat: the part of the host building above the flat and the hall ceiling (only shown while walking). */
+  readonly hostUpper = new THREE.Group();
+  /** Flat: the flat's storey of the host building (cut low in the 3D view, full height while walking). */
+  readonly hostBand = new THREE.Group();
+  private bandHeight = 0;
+  private walking = false;
+  placement: PlacementInfo | null = null;
   private surKey = '';
   status: SurroundingsStatus = 'off';
   /** Arguments of the last update, for retry(). */
@@ -126,6 +152,7 @@ export class SiteEnvironment {
     private scene: THREE.Scene,
     private onChange: () => void,
     private onStatus: (s: SurroundingsStatus) => void = () => {},
+    private onPlacement: (p: PlacementInfo) => void = () => {},
   ) {
     this.sky.scale.setScalar(1000);
     this.sky.renderOrder = -100; // drawn first; flat ground layers paint over it
@@ -135,6 +162,7 @@ export class SiteEnvironment {
     u.mieCoefficient.value = 0.004;
     u.mieDirectionalG.value = 0.8;
     u.cloudCoverage.value = 0.25;
+    this.surroundings.add(this.hostUpper, this.hostBand);
     scene.add(this.sky, this.surroundings, this.plot);
   }
 
@@ -151,16 +179,19 @@ export class SiteEnvironment {
    * Updates ground, surroundings and plot. `origin` is the plan point that sits on the site
    * coordinates; `house` lists room outlines so the building's own OSM outline is skipped.
    */
-  async update(site: Site | undefined, origin: Vec2, house: Vec2[][], plot: Plot) {
-    this.last = [site, origin, house, plot];
+  async update(site: Site | undefined, origin: Vec2, house: Vec2[][], plot: Plot, floors: Floor[] = []) {
+    this.last = [site, origin, house, plot, floors];
     this.sky.visible = true;
     this.buildPlot(plot);
 
     const want = !!site && site.ground !== 'none';
-    const sKey = want ? `${site.lat},${site.lon},${site.north},${site.neighbors},${origin.x},${origin.y},${house.length},${plot.minX},${plot.maxX},${plot.minY},${plot.maxY}` : '';
+    const flatKey = site?.mode === 'flat' ? `${site.level},${JSON.stringify(floors.map((f) => [f.height, f.rooms.map((r) => r.points), f.walls.map((w) => [w.a, w.b, w.thickness]), f.openings.length]))}` : '';
+    const sKey = want ? `${site.lat},${site.lon},${site.north},${site.neighbors},${site.mode},${origin.x},${origin.y},${house.length},${plot.minX},${plot.maxX},${plot.minY},${plot.maxY},${plot.fence},${flatKey}` : '';
+    if (!want) this.report({ mode: 'none', offsetY: 0, walkBounds: plot, plot, walls: [] }, plot);
     if (sKey !== this.surKey) {
       this.surKey = sKey;
       this.clear(this.surroundings);
+      this.surroundings.position.y = 0;
       if (want) {
         this.setStatus('loading');
         try {
@@ -168,7 +199,7 @@ export class SiteEnvironment {
           // A newer location/orientation was requested meanwhile: drop this result.
           if (this.surKey !== sKey) return;
           this.clear(this.surroundings);
-          this.buildSurroundings(data, site, origin, house, plot);
+          this.buildSurroundings(data, site, origin, house, plot, floors);
           this.setStatus(data.buildings.length || data.roads.length || data.areas.length ? 'ready' : 'empty');
         } catch {
           // Service unavailable: allow a retry on the next update.
@@ -197,10 +228,11 @@ export class SiteEnvironment {
   // ---------------------------------------------------------------- plot
 
   private buildPlot(p: Plot) {
-    const key = `${p.minX},${p.minY},${p.maxX},${p.maxY},${p.fence}`;
+    const key = `${p.minX},${p.minY},${p.maxX},${p.maxY},${p.fence},${p.lawn},${p.edges}`;
     if (key === this.plotKey) return;
     this.plotKey = key;
     this.clear(this.plot);
+    if (p.lawn === false) return;
     const w = p.maxX - p.minX;
     const d = p.maxY - p.minY;
     const lawn = new THREE.Mesh(
@@ -235,22 +267,26 @@ export class SiteEnvironment {
         this.plot.add(h);
       }
     };
-    edge(p.minX, p.minY, p.maxX, p.minY);
-    edge(p.maxX, p.minY, p.maxX, p.maxY);
-    edge(p.maxX, p.maxY, p.minX, p.maxY);
-    edge(p.minX, p.maxY, p.minX, p.minY);
+    const on = p.edges ?? [true, true, true, true];
+    if (on[0]) edge(p.minX, p.minY, p.maxX, p.minY);
+    if (on[1]) edge(p.maxX, p.minY, p.maxX, p.maxY);
+    if (on[2]) edge(p.maxX, p.maxY, p.minX, p.maxY);
+    if (on[3]) edge(p.minX, p.maxY, p.minX, p.minY);
   }
 
   // ---------------------------------------------------------------- OSM surroundings
 
   /** Geometries collected per material and merged into one mesh each (few draw calls even in dense cities). */
-  private batches = new Map<string, { mat: THREE.Material; geos: THREE.BufferGeometry[]; cast: boolean; layer?: number }>();
+  private batches = new Map<string, { mat: THREE.Material; geos: THREE.BufferGeometry[]; cast: boolean; layer?: number; target: THREE.Group }>();
+  /** Where batch() puts new geometry (switched while building the flat's host building). */
+  private target: THREE.Group = this.surroundings;
 
   private batch(key: string, mat: THREE.Material, geo: THREE.BufferGeometry, cast: boolean, layer?: number) {
-    let b = this.batches.get(key);
+    const k = `${this.target.uuid}:${key}`;
+    let b = this.batches.get(k);
     if (!b) {
-      b = { mat, geos: [], cast, layer };
-      this.batches.set(key, b);
+      b = { mat, geos: [], cast, layer, target: this.target };
+      this.batches.set(k, b);
     }
     const g = geo.index ? geo.toNonIndexed() : geo;
     if (g !== geo) geo.dispose();
@@ -273,14 +309,13 @@ export class SiteEnvironment {
       m.matrixAutoUpdate = false;
       m.updateMatrix();
       if (b.layer !== undefined) flatLayer(m, b.layer);
-      this.surroundings.add(m);
+      b.target.add(m);
     }
     this.batches.clear();
   }
 
-  private buildSurroundings(data: Surroundings, site: Site, origin: Vec2, house: Vec2[][], plot: Plot) {
+  private buildSurroundings(data: Surroundings, site: Site, origin: Vec2, house: Vec2[][], requested: Plot, floors: Floor[]) {
     const toPlan = (p: { east: number; north: number }) => enToPlan(p.east, p.north, site, origin);
-    const inPlot = (q: Vec2) => q.x > plot.minX && q.x < plot.maxX && q.y > plot.minY && q.y < plot.maxY;
     const ground3d = true;
 
     if (ground3d) {
@@ -312,17 +347,189 @@ export class SiteEnvironment {
       }
     }
 
-    if (site.neighbors) {
-      for (const b of data.buildings) {
-        const pts = b.en.map(toPlan);
-        // Skip the building's own outline (and anything overlapping it).
-        if (house.some((poly) => poly.some((q) => pointInPolygon(q, pts))) || pointInPolygon(origin, pts)) continue;
-        this.building(pts, b);
+    // The flat's host building: the one that holds the middle of the ground floor.
+    const plans = data.buildings.map((b) => b.en.map(toPlan));
+    const f0rooms = floors[0]?.rooms.filter((r) => r.points.length >= 3) ?? [];
+    const mid = f0rooms.length ? centroid(f0rooms.flatMap((r) => r.points)) : origin;
+    const hostIdx = site.mode === 'flat' && floors.length ? plans.findIndex((pts) => pointInPolygon(mid, pts)) : -1;
+    const overlapsHouse = (pts: Vec2[]) => house.some((poly) => poly.some((q) => pointInPolygon(q, pts))) || pointInPolygon(origin, pts);
+
+    let info: PlacementInfo;
+    if (hostIdx >= 0) {
+      const h = this.hostBuilding(plans[hostIdx], data.buildings[hostIdx], floors, site.level ?? 1);
+      info = { mode: 'flat', offsetY: -h.elevation, walkBounds: h.bounds, plot: null, walls: h.walls };
+      this.surroundings.position.y = -h.elevation;
+    } else {
+      // House: the plot takes the free space around it, up to neighbours and streets.
+      const obstacles = plans.filter((pts) => !overlapsHouse(pts));
+      const roads = data.roads.map((r) => ({ pts: r.en.map(toPlan), half: r.width / 2 + (r.kind === 'road' ? 2.2 : 0) }));
+      const fitted = fitPlot(requested, house, obstacles, roads);
+      const e = floors[0] ? findEntrance(floors[0]) : null;
+      const wb = { ...fitted };
+      // Always room to stand in front of the house, and a little around it.
+      const hb = boundsOf(house.flat()) ?? fitted;
+      wb.minX = Math.min(wb.minX, hb.minX - 1);
+      wb.minY = Math.min(wb.minY, hb.minY - 1);
+      wb.maxX = Math.max(wb.maxX, hb.maxX + 1);
+      wb.maxY = Math.max(wb.maxY, hb.maxY + 1);
+      if (e) {
+        if (Math.abs(e.out.x) > Math.abs(e.out.y)) e.out.x > 0 ? (wb.maxX = Math.max(wb.maxX, hb.maxX + 5.5)) : (wb.minX = Math.min(wb.minX, hb.minX - 5.5));
+        else e.out.y > 0 ? (wb.maxY = Math.max(wb.maxY, hb.maxY + 5.5)) : (wb.minY = Math.min(wb.minY, hb.minY - 5.5));
       }
-      const trees = data.trees.map(toPlan).filter((q) => !inPlot(q));
+      info = { mode: site.mode === 'flat' ? 'free' : (site.mode ?? 'house'), offsetY: 0, walkBounds: wb, plot: fitted, walls: [] };
+    }
+    const plot = info.plot;
+    const inPlot = (q: Vec2) => !!plot && q.x > plot.minX && q.x < plot.maxX && q.y > plot.minY && q.y < plot.maxY;
+
+    if (site.neighbors) {
+      data.buildings.forEach((b, i) => {
+        if (i === hostIdx) return;
+        const pts = plans[i];
+        // Skip the building's own outline (and anything overlapping it): the planned house replaces it.
+        if (overlapsHouse(pts)) return;
+        this.building(pts, b);
+      });
+      const trees = data.trees.map(toPlan).filter((q) => !inPlot(q) && !(hostIdx >= 0 && pointInPolygon(q, plans[hostIdx])));
       this.trees(trees);
     }
     this.flush();
+    this.setWalking(this.walking);
+    this.report(info, requested);
+  }
+
+  /**
+   * The flat's host building in three parts: below the flat, the flat's storey(s) with the flat
+   * and a hall in front of its door cut out, and the part above (shown while walking).
+   */
+  private hostBuilding(pts: Vec2[], b: Surroundings['buildings'][number], floors: Floor[], level: number) {
+    const levels = Math.max(1, b.levels);
+    const storeyH = Math.max(2.8, b.height / levels);
+    const lvl = Math.max(0, Math.min(level, levels - floors.length));
+    const elevation = lvl * storeyH;
+    const aptH = floors.reduce((sum, f) => sum + f.height + SLAB, 0);
+    const top = Math.max(b.height, elevation + aptH);
+
+    // Below the flat.
+    if (elevation > 0.3) this.building(pts, { ...b, height: elevation, roof: 'flat' }, { noRoof: true });
+
+    // Cut-out: rooms and walls of all storeys, plus the hall in front of the flat's door.
+    const ringOf = (q: Vec2[]): [number, number][] => [...q.map((p) => [p.x, p.y] as [number, number]), [q[0].x, q[0].y]];
+    const host: Polygon = [ringOf(pts)];
+    const cut: Polygon[] = [];
+    for (const f of floors) {
+      for (const r of f.rooms) if (r.points.length >= 3) cut.push([ringOf(r.points)]);
+      for (const w of f.walls) {
+        const d = wallDir(w);
+        const n = wallNormal(w);
+        const t = w.thickness / 2 + 0.01;
+        const a = { x: w.a.x - d.x * t, y: w.a.y - d.y * t };
+        const c = { x: w.b.x + d.x * t, y: w.b.y + d.y * t };
+        cut.push([ringOf([
+          { x: a.x + n.x * t, y: a.y + n.y * t },
+          { x: c.x + n.x * t, y: c.y + n.y * t },
+          { x: c.x - n.x * t, y: c.y - n.y * t },
+          { x: a.x - n.x * t, y: a.y - n.y * t },
+        ])]);
+      }
+    }
+    const e = findEntrance(floors[0]);
+    let hall: MultiPolygon = [];
+    if (e) {
+      const tg = { x: -e.out.y, y: e.out.x };
+      const hw = Math.max(1.3, e.width / 2 + 0.8);
+      const p0 = { x: e.door.x - e.out.x * 0.05, y: e.door.y - e.out.y * 0.05 };
+      const p1 = { x: e.door.x + e.out.x * 2.6, y: e.door.y + e.out.y * 2.6 };
+      const rect = [
+        { x: p0.x + tg.x * hw, y: p0.y + tg.y * hw },
+        { x: p1.x + tg.x * hw, y: p1.y + tg.y * hw },
+        { x: p1.x - tg.x * hw, y: p1.y - tg.y * hw },
+        { x: p0.x - tg.x * hw, y: p0.y - tg.y * hw },
+      ];
+      try {
+        hall = polygonClipping.intersection([ringOf(rect)], host);
+      } catch {
+        hall = [];
+      }
+    }
+    let band: MultiPolygon = [host];
+    let hole: MultiPolygon = [];
+    try {
+      hole = cut.length ? polygonClipping.union(cut[0], ...cut.slice(1), hall) : hall;
+      band = polygonClipping.difference(host, hole);
+    } catch {
+      /* degenerate outline: keep the storey closed */
+    }
+
+    // The flat's storey band.
+    const { wall, key } = this.facade(pts, b);
+    const plaster = this.mat('hall-plaster', () => new THREE.MeshStandardMaterial({ color: '#ece7df', roughness: 0.95 }));
+    const cutTop = this.mat('band-cut', () => new THREE.MeshStandardMaterial({ color: '#a39d95', roughness: 0.95 }));
+    this.target = this.hostBand;
+    const walls: { a: Vec2; b: Vec2 }[] = [];
+    const onOutline = (x: number, y: number) => {
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i];
+        const c = pts[(i + 1) % pts.length];
+        const dx = c.x - a.x;
+        const dy = c.y - a.y;
+        const l2 = dx * dx + dy * dy || 1;
+        const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / l2));
+        if (Math.hypot(a.x + t * dx - x, a.y + t * dy - y) < 0.06) return true;
+      }
+      return false;
+    };
+    for (const poly of band) {
+      const shape = new THREE.Shape(poly[0].map(([x, y]) => new THREE.Vector2(x, -y)));
+      for (const h of poly.slice(1)) shape.holes.push(new THREE.Path(h.map(([x, y]) => new THREE.Vector2(x, -y))));
+      for (const r of poly) for (let i = 0; i + 1 < r.length; i++) walls.push({ a: { x: r[i][0], y: r[i][1] }, b: { x: r[i + 1][0], y: r[i + 1][1] } });
+      const geo = new THREE.ExtrudeGeometry(shape, { depth: aptH, bevelEnabled: false });
+      geo.rotateX(-Math.PI / 2);
+      const [caps, sides] = splitGroups(geo);
+      this.batch('band-cut', cutTop, caps, true);
+      // Outer faces get the facade, faces towards the flat and the hall are plastered.
+      const [outer, inner] = splitByFace(sides, (x, z) => onOutline(x, z));
+      if (outer) this.batch(`facade-${key}`, wall, outer, true);
+      if (inner) this.batch('hall-plaster', plaster, inner, true);
+    }
+    // Hall floor; ceiling and light only while walking.
+    const hallFloor = this.mat('hall-floor', () => new THREE.MeshStandardMaterial({ color: '#c9c2b6', roughness: 0.8 }));
+    for (const poly of hall) {
+      const shape = new THREE.Shape(poly[0].map(([x, y]) => new THREE.Vector2(x, -y)));
+      const g = new THREE.ShapeGeometry(shape);
+      g.rotateX(-Math.PI / 2);
+      g.translate(0, 0.002, 0);
+      this.batch('hall-floor', hallFloor, g, false);
+    }
+    this.flush();
+    this.target = this.hostUpper;
+    for (const poly of hall) {
+      const shape = new THREE.Shape(poly[0].map(([x, y]) => new THREE.Vector2(x, -y)));
+      const g = new THREE.ShapeGeometry(shape);
+      g.rotateX(Math.PI / 2);
+      g.translate(0, elevation + floors[0].height, 0);
+      this.batch('hall-plaster', plaster, g, false);
+      const c = centroid(poly[0].slice(0, -1).map(([x, y]) => ({ x, y })));
+      const l = new THREE.PointLight('#ffe2bf', 5, 8, 1.6);
+      l.position.set(c.x, elevation + floors[0].height - 0.3, c.y);
+      this.hostUpper.add(l);
+    }
+    // Above the flat.
+    if (top - (elevation + aptH) > 0.8) this.building(pts, { ...b, height: top }, { base: elevation + aptH });
+    this.flush();
+    this.target = this.surroundings;
+    this.hostBand.position.y = elevation;
+    this.bandHeight = aptH;
+
+    const holeBounds = boundsOf(hole.flatMap((poly) => poly[0].map(([x, y]) => ({ x, y })))) ?? { minX: -5, minY: -5, maxX: 5, maxY: 5 };
+    return { elevation, walls, bounds: holeBounds };
+  }
+
+  private facade(pts: Vec2[], b: Surroundings['buildings'][number]) {
+    const seed = Math.abs(Math.round(pts[0].x * 7 + pts[0].y * 13)) % PLASTER.length;
+    const color = b.color && /^#/.test(b.color) ? b.color : PLASTER[seed];
+    const key = `${color}-${seed % 3}`;
+    const wall = this.mat(`facade-${key}`, () => new THREE.MeshStandardMaterial({ map: facadeTexture(color, seed + 3), roughness: 0.92 }));
+    return { wall, key };
   }
 
   /** A flat band along a polyline (roads, paths). */
@@ -362,23 +569,27 @@ export class SiteEnvironment {
     this.batch(`ribbon-${key}`, mat, geo, false, layer);
   }
 
-  private building(pts: Vec2[], b: Surroundings['buildings'][number]) {
-    const seed = Math.abs(Math.round(pts[0].x * 7 + pts[0].y * 13)) % PLASTER.length;
-    const color = b.color && /^#/.test(b.color) ? b.color : PLASTER[seed];
-    const wall = this.mat(`facade-${color}-${seed % 3}`, () => new THREE.MeshStandardMaterial({ map: facadeTexture(color, seed + 3), roughness: 0.92 }));
+  private building(pts: Vec2[], b: Surroundings['buildings'][number], opts: { base?: number; noRoof?: boolean } = {}) {
+    const base = opts.base ?? 0;
+    const { wall, key } = this.facade(pts, b);
     const roofFlat = this.mat('roof-flat', () => new THREE.MeshStandardMaterial({ color: '#9b958d', roughness: 0.95 }));
     const roofTiles = this.mat('roof-tiles', () => new THREE.MeshStandardMaterial({ color: '#8f4f3a', roughness: 0.85 }));
     const plinth = this.mat('plinth', () => new THREE.MeshStandardMaterial({ color: '#8d8780', roughness: 0.95 }));
 
-    const pitched = b.roof === 'pitched' && pts.length <= 12;
+    const pitched = b.roof === 'pitched' && pts.length <= 12 && !opts.noRoof;
     const roofH = pitched ? Math.min(4, Math.max(1.5, Math.sqrt(Math.abs(areaOf(pts))) * 0.35)) : 0;
-    const wallH = Math.max(2.5, b.height - roofH);
+    const wallH = Math.max(base + 0.5, base ? b.height - roofH : Math.max(2.5, b.height - roofH));
     const shape = new THREE.Shape(pts.map((q) => new THREE.Vector2(q.x, -q.y)));
-    const geo = new THREE.ExtrudeGeometry(shape, { depth: wallH, bevelEnabled: false });
+    const geo = new THREE.ExtrudeGeometry(shape, { depth: wallH - base, bevelEnabled: false });
     geo.rotateX(-Math.PI / 2);
+    if (base) geo.translate(0, base, 0);
     const [caps, sides] = splitGroups(geo);
     this.batch(pitched ? 'roof-tiles' : 'roof-flat', pitched ? roofTiles : roofFlat, caps, true);
-    this.batch(`facade-${color}-${seed % 3}`, wall, sides, true);
+    this.batch(`facade-${key}`, wall, sides, true);
+    if (base) {
+      if (pitched) this.hipRoof(pts, wallH, roofH);
+      return;
+    }
     // Darker plinth so buildings sit on the ground.
     const pg = new THREE.ExtrudeGeometry(shape, { depth: 0.5, bevelEnabled: false });
     pg.rotateX(-Math.PI / 2);
@@ -390,8 +601,12 @@ export class SiteEnvironment {
     plinthSides.translate(c0.x, 0, c0.y);
     this.batch('plinth', plinth, plinthSides, false);
 
-    if (pitched) {
-      // Hip roof: the outline joined to a smaller copy of itself, raised to the ridge.
+    if (pitched) this.hipRoof(pts, wallH, roofH);
+  }
+
+  /** Hip roof: the outline joined to a smaller copy of itself, raised to the ridge. */
+  private hipRoof(pts: Vec2[], wallH: number, roofH: number) {
+    {
       const c = centroid(pts);
       const top = pts.map((q) => ({ x: c.x + (q.x - c.x) * 0.25, y: c.y + (q.y - c.y) * 0.25 }));
       const pos: number[] = [];
@@ -463,9 +678,36 @@ export class SiteEnvironment {
 
   private clear(g: THREE.Group) {
     for (const c of [...g.children]) {
-      (c as THREE.Mesh).geometry?.dispose();
+      if (c === this.hostUpper || c === this.hostBand) {
+        this.clear(c as THREE.Group);
+        continue;
+      }
+      c.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
       g.remove(c);
     }
+    if (g === this.surroundings) {
+      this.hostBand.position.y = 0;
+      this.hostBand.scale.y = 1;
+      this.bandHeight = 0;
+    }
+  }
+
+  /** Walking shows the whole host building; the 3D view cuts it open above the flat. */
+  setWalking(w: boolean) {
+    this.walking = w;
+    this.hostUpper.visible = w;
+    this.hostBand.scale.y = w || !this.bandHeight ? 1 : Math.min(1, 1.1 / this.bandHeight);
+    this.onChange();
+  }
+
+  private report(p: PlacementInfo, requested: Plot) {
+    this.placement = p;
+    // The lawn/hedge follow the fitted plot (none for a flat).
+    if (p.plot) this.buildPlot(p.plot);
+    else if (p.mode === 'flat') this.clear(this.plot), (this.plotKey = '');
+    else this.buildPlot(requested);
+    this.plot.position.y = p.offsetY;
+    this.onPlacement(p);
   }
 
   dispose() {
@@ -534,4 +776,95 @@ export function flatLayer(m: THREE.Mesh, order: number) {
   m.renderOrder = order;
   const mats = Array.isArray(m.material) ? m.material : [m.material];
   for (const mat of mats) mat.depthWrite = false;
+}
+
+function boundsOf(pts: Vec2[]) {
+  if (!pts.length) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const p of pts) {
+    minX = Math.min(minX, p.x);
+    minY = Math.min(minY, p.y);
+    maxX = Math.max(maxX, p.x);
+    maxY = Math.max(maxY, p.y);
+  }
+  return { minX, minY, maxX, maxY };
+}
+
+/** Splits a non-indexed triangle geometry by a test on each face's centre (x, z). */
+function splitByFace(geo: THREE.BufferGeometry, test: (x: number, z: number) => boolean): [THREE.BufferGeometry | null, THREE.BufferGeometry | null] {
+  const names = ['position', 'normal', 'uv'].filter((n) => geo.getAttribute(n));
+  const pos = geo.getAttribute('position');
+  const parts: Record<string, number[]>[] = [{}, {}];
+  for (const p of parts) for (const n of names) p[n] = [];
+  for (let t = 0; t < pos.count; t += 3) {
+    const x = (pos.getX(t) + pos.getX(t + 1) + pos.getX(t + 2)) / 3;
+    const z = (pos.getZ(t) + pos.getZ(t + 1) + pos.getZ(t + 2)) / 3;
+    const part = parts[test(x, z) ? 0 : 1];
+    for (const n of names) {
+      const a = geo.getAttribute(n);
+      for (let v = t; v < t + 3; v++) for (let k = 0; k < a.itemSize; k++) part[n].push(a.array[v * a.itemSize + k] as number);
+    }
+  }
+  geo.dispose();
+  return parts.map((p) => {
+    if (!p.position.length) return null;
+    const g = new THREE.BufferGeometry();
+    for (const n of names) g.setAttribute(n, new THREE.Float32BufferAttribute(p[n], n === 'uv' ? 2 : 3));
+    return g;
+  }) as [THREE.BufferGeometry | null, THREE.BufferGeometry | null];
+}
+
+/**
+ * Fits the requested plot (house + margin) into the free space: each side stops before the
+ * next building or street. Sides with too little room get no hedge.
+ */
+export function fitPlot(requested: Plot, house: Vec2[][], obstacles: Vec2[][], roads: { pts: Vec2[]; half: number }[]): Plot {
+  const hb = boundsOf(house.flat());
+  if (!hb) return requested;
+  const blocked = (q: Vec2) => {
+    if (obstacles.some((o) => pointInPolygon(q, o))) return true;
+    for (const r of roads)
+      for (let i = 0; i + 1 < r.pts.length; i++) {
+        const a = r.pts[i];
+        const b = r.pts[i + 1];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const l2 = dx * dx + dy * dy || 1;
+        const t = Math.max(0, Math.min(1, ((q.x - a.x) * dx + (q.y - a.y) * dy) / l2));
+        if (Math.hypot(a.x + t * dx - q.x, a.y + t * dy - q.y) < r.half) return true;
+      }
+    return false;
+  };
+  const want = { minX: hb.minX - requested.minX, maxX: requested.maxX - hb.maxX, minY: hb.minY - requested.minY, maxY: requested.maxY - hb.maxY };
+  const got = { ...want };
+  const sides = ['minX', 'maxX', 'minY', 'maxY'] as const;
+  for (const side of sides) {
+    const horizontal = side === 'minX' || side === 'maxX';
+    const sign = side.startsWith('max') ? 1 : -1;
+    const edge = hb[side];
+    const lo = horizontal ? hb.minY - 0.5 : hb.minX - 0.5;
+    const hi = horizontal ? hb.maxY + 0.5 : hb.maxX + 0.5;
+    let free = 0;
+    for (let d = 0.5; d <= want[side] + 1e-6; d += 0.5) {
+      let hit = false;
+      for (let u = lo; u <= hi + 1e-6 && !hit; u += 0.5) hit = blocked(horizontal ? { x: edge + sign * d, y: u } : { x: u, y: edge + sign * d });
+      if (hit) break;
+      free = d;
+    }
+    got[side] = Math.max(0, Math.min(want[side], free - 0.3));
+  }
+  const plot: Plot = {
+    minX: hb.minX - got.minX,
+    maxX: hb.maxX + got.maxX,
+    minY: hb.minY - got.minY,
+    maxY: hb.maxY + got.maxY,
+    fence: requested.fence,
+    lawn: Math.min(got.minX, got.maxX, got.minY, got.maxY) > 0.6 || got.minX + got.maxX + got.minY + got.maxY > 6,
+    // Hedge only along sides with room for it (order: top, right, bottom, left).
+    edges: [got.minY > 0.8, got.maxX > 0.8, got.maxY > 0.8, got.minX > 0.8],
+  };
+  return plot;
 }
