@@ -151,11 +151,17 @@ export function normalizeProject(raw: unknown): Project {
     updatedAt: r.updatedAt ?? now,
     settings,
     floors,
-    ...(validSite(r.site) ? { site: { ...SITE_DEFAULTS, ...(r.site as Partial<Site>), lat: r.site.lat, lon: r.site.lon } } : {}),
+    ...(validSite(r.site) ? { site: upgradeSite({ ...SITE_DEFAULTS, ...(r.site as Partial<Site>), lat: r.site.lat, lon: r.site.lon }) } : {}),
   };
 }
 
 const SITE_DEFAULTS = { label: '', north: 0, ground: '3d' as const, neighbors: true };
+
+/** Locations set before the 3D surroundings existed only had map/aerial ground: switch them to 3D once. */
+function upgradeSite(s: Site): Site {
+  if ((s.v ?? 1) >= 2) return s;
+  return { ...s, ground: '3d', neighbors: true, v: 2 };
+}
 
 function validSite(s: unknown): s is NonNullable<Project['site']> {
   if (!s || typeof s !== 'object') return false;

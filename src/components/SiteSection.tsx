@@ -16,7 +16,7 @@ export function SiteSection({ project }: { project: Project }) {
   const setSite = (s: Partial<Site> | null) =>
     apply((d) => {
       if (s === null) delete d.site;
-      else d.site = { lat: 0, lon: 0, label: '', north: 0, ground: '3d', neighbors: true, ...d.site, ...s };
+      else d.site = { lat: 0, lon: 0, label: '', north: 0, ground: '3d', neighbors: true, ...d.site, ...s, v: 2 };
     });
 
   const search = async () => {

@@ -165,6 +165,8 @@ export interface Site {
   /** 3d: streets, green areas and trees modelled from OpenStreetMap; map/satellite: image on the ground. */
   ground: '3d' | 'map' | 'satellite' | 'none';
   neighbors: boolean;
+  /** 2 = created with the 3D surroundings available (older sites are upgraded to them once). */
+  v?: number;
 }
 
 export interface Project {
