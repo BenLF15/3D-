@@ -16,7 +16,7 @@ export function SiteSection({ project }: { project: Project }) {
   const setSite = (s: Partial<Site> | null) =>
     apply((d) => {
       if (s === null) delete d.site;
-      else d.site = { lat: 0, lon: 0, label: '', north: 0, ground: 'map', neighbors: true, ...d.site, ...s };
+      else d.site = { lat: 0, lon: 0, label: '', north: 0, ground: '3d', neighbors: true, ...d.site, ...s };
     });
 
   const search = async () => {
@@ -140,6 +140,7 @@ export function SiteSection({ project }: { project: Project }) {
             <div className="segmented">
               {(
                 [
+                  ['3d', '3D'],
                   ['satellite', 'Luftbild'],
                   ['map', 'Karte'],
                   ['none', 'Aus'],
@@ -152,8 +153,8 @@ export function SiteSection({ project }: { project: Project }) {
             </div>
           </div>
           <div className="field">
-            <span>Nachbarhäuser</span>
-            <button className="switch" role="switch" aria-checked={site.neighbors} aria-label="Nachbarhäuser anzeigen" onClick={() => setSite({ neighbors: !site.neighbors })} />
+            <span>Gebäude & Bäume</span>
+            <button className="switch" role="switch" aria-checked={site.neighbors} aria-label="Gebäude und Bäume der Umgebung anzeigen" onClick={() => setSite({ neighbors: !site.neighbors })} />
           </div>
           <div className="row-actions">
             <a className="btn sm" href={googleMapsUrl(site)} target="_blank" rel="noreferrer">

@@ -163,44 +163,136 @@ export async function loadGround(site: { lat: number; lon: number }, kind: Groun
   return { canvas, mpp, cx: (xf - tx + r) * size, cy: (yf - ty + r) * size, loaded };
 }
 
-// ---------------------------------------------------------------- surrounding buildings
+// ---------------------------------------------------------------- surroundings (OpenStreetMap)
 
-export interface Neighbor {
+export type EN = { east: number; north: number };
+
+export interface SurroundingBuilding {
   /** Outline as east/north meters relative to the site. */
-  en: { east: number; north: number }[];
+  en: EN[];
   height: number;
+  levels: number;
+  roof: 'flat' | 'pitched';
+  color?: string;
 }
 
-const NB_CACHE = 'hs3d.neighbors.v1.';
+export interface SurroundingRoad {
+  en: EN[];
+  width: number;
+  kind: 'road' | 'path';
+}
 
-/** Building outlines around the site from OpenStreetMap (cached per location). */
-export async function loadNeighbors(site: { lat: number; lon: number }, radius = 160): Promise<Neighbor[]> {
-  const key = `${NB_CACHE}${site.lat.toFixed(5)},${site.lon.toFixed(5)},${radius}`;
+export interface SurroundingArea {
+  en: EN[];
+  kind: 'green' | 'wood' | 'water' | 'paved';
+}
+
+export interface Surroundings {
+  buildings: SurroundingBuilding[];
+  roads: SurroundingRoad[];
+  areas: SurroundingArea[];
+  trees: EN[];
+}
+
+type OsmEl = { type: string; lat?: number; lon?: number; geometry?: { lat: number; lon: number }[]; tags?: Record<string, string> };
+
+const ROAD_WIDTH: Record<string, number> = {
+  motorway: 12,
+  trunk: 11,
+  primary: 10,
+  secondary: 8.5,
+  tertiary: 7.5,
+  unclassified: 6,
+  residential: 6,
+  living_street: 5,
+  service: 4,
+  pedestrian: 6,
+  track: 3,
+  footway: 2.2,
+  path: 1.8,
+  cycleway: 2.2,
+  steps: 2,
+  bridleway: 2,
+};
+const PATHS = new Set(['footway', 'path', 'cycleway', 'steps', 'bridleway', 'pedestrian', 'track']);
+const PITCHED_TYPES = new Set(['house', 'detached', 'semidetached_house', 'terrace', 'bungalow', 'farm', 'farm_auxiliary', 'barn', 'cabin', 'church', 'chapel', 'shed', 'garage']);
+
+/** Turns an Overpass response into local geometry. Pure, so it can be tested. */
+export function parseSurroundings(json: { elements?: OsmEl[] }, site: { lat: number; lon: number }): Surroundings {
+  const out: Surroundings = { buildings: [], roads: [], areas: [], trees: [] };
+  const toEn = (g: { lat: number; lon: number }[]) => g.map((p) => latLonToEn(p.lat, p.lon, site));
+  for (const el of json.elements ?? []) {
+    const t = el.tags ?? {};
+    if (el.type === 'node') {
+      if (t.natural === 'tree' && el.lat !== undefined && el.lon !== undefined) out.trees.push(latLonToEn(el.lat, el.lon, site));
+      continue;
+    }
+    const g = el.geometry;
+    if (!g || g.length < 2) continue;
+    const closed = g.length > 3 && g[0].lat === g[g.length - 1].lat && g[0].lon === g[g.length - 1].lon;
+    if (t.building && closed) {
+      const levels = parseFloat(t['building:levels'] ?? '');
+      const h = parseFloat((t.height ?? '').replace(',', '.'));
+      const lv = Number.isFinite(levels) ? Math.max(1, levels) : t.building === 'garage' || t.building === 'shed' ? 1 : 3;
+      const height = Number.isFinite(h) && h > 2 ? h : lv * 3 + 1;
+      const shape = t['roof:shape'];
+      const pitched = shape ? !['flat', 'skillion'].includes(shape) : PITCHED_TYPES.has(t.building) && lv <= 3;
+      const colour = t['building:colour'];
+      out.buildings.push({
+        en: toEn(g.slice(0, -1)),
+        height: Math.min(height, 150),
+        levels: lv,
+        roof: pitched ? 'pitched' : 'flat',
+        color: colour && /^(#[0-9a-f]{3,6}|[a-z]+)$/i.test(colour) ? colour : undefined,
+      });
+      continue;
+    }
+    if (t.highway && ROAD_WIDTH[t.highway] && t.area !== 'yes' && t.tunnel !== 'yes') {
+      const lanes = parseFloat(t.lanes ?? '');
+      const w = Number.isFinite(lanes) && !PATHS.has(t.highway) ? Math.max(ROAD_WIDTH[t.highway], lanes * 3.2) : ROAD_WIDTH[t.highway];
+      out.roads.push({ en: toEn(g), width: w, kind: PATHS.has(t.highway) ? 'path' : 'road' });
+      continue;
+    }
+    if (!closed) continue;
+    const green = /^(grass|meadow|park|recreation_ground|village_green|garden|allotments|cemetery|orchard|vineyard)$/;
+    let kind: SurroundingArea['kind'] | null = null;
+    if (t.natural === 'water' || t.landuse === 'reservoir' || t.landuse === 'basin' || t.waterway === 'riverbank') kind = 'water';
+    else if (t.natural === 'wood' || t.landuse === 'forest' || t.natural === 'scrub') kind = 'wood';
+    else if (green.test(t.landuse ?? '') || green.test(t.leisure ?? '') || t.natural === 'grassland' || t.leisure === 'pitch' || t.leisure === 'playground') kind = 'green';
+    else if ((t.highway && t.area === 'yes') || t.place === 'square' || t.amenity === 'parking') kind = 'paved';
+    if (kind) out.areas.push({ en: toEn(g.slice(0, -1)), kind });
+  }
+  return out;
+}
+
+const SUR_CACHE = 'hs3d.surroundings.v2.';
+
+/** Buildings, streets, green areas and trees around the site from OpenStreetMap (cached per location). */
+export async function loadSurroundings(site: { lat: number; lon: number }, radius = 220): Promise<Surroundings> {
+  const key = `${SUR_CACHE}${site.lat.toFixed(5)},${site.lon.toFixed(5)},${radius}`;
   try {
     const c = localStorage.getItem(key);
     if (c) return JSON.parse(c);
   } catch {
     /* ignore */
   }
-  const q = `[out:json][timeout:25];way["building"](around:${radius},${site.lat},${site.lon});out geom tags;`;
+  const a = `(around:${radius},${site.lat},${site.lon})`;
+  const q = `[out:json][timeout:30];(way["building"]${a};way["highway"]${a};way["landuse"]${a};way["leisure"]${a};way["natural"]${a};way["amenity"="parking"]${a};way["place"="square"]${a};node["natural"="tree"]${a};);out geom tags;`;
   const r = await fetch('https://overpass-api.de/api/interpreter', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: `data=${encodeURIComponent(q)}`,
   });
   if (!r.ok) throw new Error(`Umgebungsdaten nicht verfügbar (${r.status}).`);
-  const j = (await r.json()) as { elements: { geometry?: { lat: number; lon: number }[]; tags?: Record<string, string> }[] };
-  const out: Neighbor[] = [];
-  for (const el of j.elements ?? []) {
-    const geom = el.geometry;
-    if (!geom || geom.length < 4) continue;
-    const t = el.tags ?? {};
-    const levels = parseFloat(t['building:levels'] ?? '');
-    const h = parseFloat((t.height ?? '').replace(',', '.'));
-    const height = Number.isFinite(h) && h > 2 ? h : Number.isFinite(levels) ? levels * 3 + 1.5 : t.building === 'garage' || t.building === 'shed' ? 3 : 8;
-    out.push({ en: geom.slice(0, -1).map((p) => latLonToEn(p.lat, p.lon, site)), height: Math.min(height, 120) });
-  }
+  const out = parseSurroundings(await r.json(), site);
   try {
+    // Keep only the most recent locations so the cache never crowds out the projects.
+    const old: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k?.startsWith('hs3d.surroundings.') && k !== key) old.push(k);
+    }
+    old.slice(0, Math.max(0, old.length - 3)).forEach((k) => localStorage.removeItem(k));
     localStorage.setItem(key, JSON.stringify(out));
   } catch {
     /* storage full: skip cache */

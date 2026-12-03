@@ -8,6 +8,8 @@ export const DEFAULT_SETTINGS: Settings = {
   wallThickness: 0.12,
   grid: 0.25,
   showDimensions: true,
+  plotMargin: 10,
+  plotFence: true,
 };
 
 const rect = (x0: number, y0: number, x1: number, y1: number) => [

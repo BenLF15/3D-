@@ -136,6 +136,10 @@ export interface Settings {
   wallThickness: number;
   grid: number;
   showDimensions: boolean;
+  /** Free space around the building (meters): the plot you can move in. */
+  plotMargin: number;
+  /** Fence/hedge around the plot. */
+  plotFence: boolean;
 }
 
 /** One storey. Stairs live on the lower floor and lead up to the next one. */
@@ -158,7 +162,8 @@ export interface Site {
   label: string;
   /** Compass bearing (degrees, clockwise from north) of the plan's "up" direction. */
   north: number;
-  ground: 'map' | 'satellite' | 'none';
+  /** 3d: streets, green areas and trees modelled from OpenStreetMap; map/satellite: image on the ground. */
+  ground: '3d' | 'map' | 'satellite' | 'none';
   neighbors: boolean;
 }
 
