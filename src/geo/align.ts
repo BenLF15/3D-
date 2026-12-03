@@ -1,7 +1,7 @@
 import { findEntrance } from '../model/entrance';
 import { centroid, floorBounds, pointInPolygon, polygonArea } from '../model/geometry';
 import type { Floor, Vec2 } from '../model/types';
-import { enToLatLon, loadSurroundings, planToEn, type EN, type Surroundings } from './geo';
+import { enToLatLon, planToEn, type EN, type Surroundings } from './geo';
 
 export interface Alignment {
   lat: number;
@@ -59,18 +59,7 @@ export function alignToBuilding(floor: Floor, data: Surroundings, site: { lat: n
   const rooms = floor.rooms.filter((r) => r.points.length >= 3);
   const b = floorBounds(floor);
   if (!rooms.length || !b) return null;
-  const origin = { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 };
   const planArea = rooms.reduce((s, r) => s + Math.abs(polygonArea(r.points)), 0);
-  // Area-weighted centre of the plan.
-  let pcx = 0;
-  let pcy = 0;
-  for (const r of rooms) {
-    const c = centroid(r.points);
-    const a = Math.abs(polygonArea(r.points));
-    pcx += c.x * a;
-    pcy += c.y * a;
-  }
-  const pc = { x: pcx / planArea, y: pcy / planArea };
 
   // The building at the site: one that contains it, else the nearest one close by.
   const here = { east: 0, north: 0 };
@@ -88,15 +77,57 @@ export function alignToBuilding(floor: Floor, data: Surroundings, site: { lat: n
     .filter((x) => x.area > 15 && (x.inside || x.dist < 35));
   if (!candidates.length) return null;
   candidates.sort((p, q) => Number(q.inside) - Number(p.inside) || Math.abs(Math.log(p.area / planArea)) - Math.abs(Math.log(q.area / planArea)) || p.dist - q.dist);
-  const target = candidates[0];
+  return fitToBuilding(floor, data, site, candidates[0]);
+}
 
-  // Main wall directions: real building (east/north) and plan (x right, y down).
-  const realDir = dominant(
-    ring(target.bd.en).map(([p, q]) => [{ x: p.east, y: p.north }, { x: q.east, y: q.north }]),
+export interface Target {
+  bd: Surroundings['buildings'][number];
+  /** Centroid (east/north, meters from the site). */
+  c: EN;
+  area: number;
+}
+
+export const buildingTarget = (bd: Surroundings['buildings'][number]): Target => {
+  const pts = bd.en.map((p) => ({ x: p.east, y: p.north }));
+  const c = centroid(pts);
+  return { bd, c: { east: c.x, north: c.y }, area: Math.abs(polygonArea(pts)) };
+};
+
+/** Main wall direction of the plan (bearing 0–90° relative to plan-up). */
+export function planDirection(floor: Floor): number | null {
+  const rooms = floor.rooms.filter((r) => r.points.length >= 3);
+  const planEdges: [Vec2, Vec2][] = floor.walls.length ? floor.walls.map((w) => [w.a, w.b]) : rooms.flatMap((r) => ring(r.points));
+  return dominant(planEdges, (p, q) => (Math.atan2(q.x - p.x, -(q.y - p.y)) * 180) / Math.PI);
+}
+
+/** Main wall direction of a real building (compass bearing 0–90°). */
+export function buildingDirection(en: EN[]): number | null {
+  return dominant(
+    ring(en).map(([p, q]) => [{ x: p.east, y: p.north }, { x: q.east, y: q.north }]),
     (p, q) => (Math.atan2(q.x - p.x, q.y - p.y) * 180) / Math.PI,
   );
-  const planEdges: [Vec2, Vec2][] = floor.walls.length ? floor.walls.map((w) => [w.a, w.b]) : rooms.flatMap((r) => ring(r.points));
-  const planDirDeg = dominant(planEdges, (p, q) => (Math.atan2(q.x - p.x, -(q.y - p.y)) * 180) / Math.PI);
+}
+
+/** Turns and moves the plan onto one given building (see alignToBuilding). */
+export function fitToBuilding(floor: Floor, data: Surroundings, site: { lat: number; lon: number; north: number }, target: Target): Alignment | null {
+  const rooms = floor.rooms.filter((r) => r.points.length >= 3);
+  const b = floorBounds(floor);
+  if (!rooms.length || !b) return null;
+  const origin = { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 };
+  const planArea = rooms.reduce((s, r) => s + Math.abs(polygonArea(r.points)), 0);
+  let pcx = 0;
+  let pcy = 0;
+  for (const r of rooms) {
+    const c = centroid(r.points);
+    const a = Math.abs(polygonArea(r.points));
+    pcx += c.x * a;
+    pcy += c.y * a;
+  }
+  const pc = { x: pcx / planArea, y: pcy / planArea };
+
+  // Main wall directions: real building (east/north) and plan (x right, y down).
+  const realDir = buildingDirection(target.bd.en);
+  const planDirDeg = planDirection(floor);
   if (realDir === null || planDirDeg === null) return null;
 
   const similar = target.area / planArea < 2.2 && target.area / planArea > 0.45;
@@ -165,10 +196,4 @@ export function alignToBuilding(floor: Floor, data: Surroundings, site: { lat: n
     lon = ll.lon;
   }
   return { lat, lon, north: Math.round(choice.north * 10) / 10, buildingArea: Math.round(target.area), fit: choice.fit, partOfBuilding: !similar };
-}
-
-/** Loads the surroundings and aligns the project's ground floor with the real building there. */
-export async function alignSite(floor: Floor, site: { lat: number; lon: number; north: number }) {
-  const data = await loadSurroundings(site);
-  return { result: alignToBuilding(floor, data, site), hasBuildings: data.buildings.length > 0 };
 }

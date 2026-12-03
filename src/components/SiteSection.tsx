@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { alignSite } from '../geo/align';
+import { describePlacement, placeSite, type PlaceKind } from '../geo/place';
 import { currentPosition, googleEarthUrl, googleMapsUrl, osmUrl, reverseGeocode } from '../geo/geo';
 import { searchAddressSmart, suggestAddress, type SearchHit } from '../geo/search';
 import { useEditor } from '../model/store';
@@ -45,36 +45,32 @@ export function SiteSection({ project }: { project: Project }) {
   const setSite = (s: Partial<Site> | null) =>
     apply((d) => {
       if (s === null) delete d.site;
-      else d.site = { lat: 0, lon: 0, label: '', north: 0, ground: '3d', neighbors: true, ...d.site, ...s, v: 3 };
+      else d.site = { lat: 0, lon: 0, label: '', north: 0, ground: '3d', neighbors: true, ...d.site, ...s, v: 4 };
     });
 
-  /** Compares the ground floor with the real buildings at the location and adjusts position and orientation. */
-  const autoAlign = async (base: Pick<Site, 'lat' | 'lon' | 'north'>, label?: string) => {
+  /** Compares the property with the real surroundings and fits it in (flat into a building, house instead of a house). */
+  const autoAlign = async (base: Pick<Site, 'lat' | 'lon' | 'north'> & { kind?: PlaceKind; level?: number }, label?: string) => {
     setAlign({ kind: 'busy' });
     try {
-      const floor = useEditor.getState().project?.floors[0];
-      if (!floor) return;
-      const { result: r, hasBuildings } = await alignSite(floor, base);
+      const p = useEditor.getState().project;
+      if (!p) return;
+      const { result: r, hasData } = await placeSite(p, base);
       if (!r) {
-        setAlign({ kind: 'info', text: hasBuildings ? 'Kein passendes Gebäude direkt am Standort gefunden – Ausrichtung bitte von Hand einstellen.' : 'An diesem Ort gibt es keine Gebäudedaten.' });
+        setAlign({ kind: 'info', text: hasData ? 'Der Grundriss ist noch leer – erst Räume zeichnen.' : 'An diesem Ort gibt es keine Kartendaten.' });
         return;
       }
-      setSite({ lat: r.lat, lon: r.lon, north: r.north, ...(label ? { label } : {}) });
-      setAlign({
-        kind: 'ok',
-        text: r.partOfBuilding
-          ? `Am Gebäude ausgerichtet (Grundfläche ${r.buildingArea} m², Wohnung liegt darin).`
-          : `Auf das echte Gebäude gesetzt und ausgerichtet (${r.buildingArea} m², Übereinstimmung ${Math.round(r.fit * 100)} %).`,
-      });
+      setSite({ lat: r.lat, lon: r.lon, north: r.north, mode: r.mode, level: r.level, hostLevels: r.hostLevels, ...(base.kind ? { kind: base.kind } : {}), ...(label ? { label } : {}) });
+      setAlign({ kind: 'ok', text: describePlacement(r) });
     } catch (e) {
       setAlign({ kind: 'error', text: e instanceof Error ? e.message : String(e) });
     }
   };
 
   const choose = (lat: number, lon: number, label: string) => {
-    setSite({ lat, lon, label, north: 0 });
-    showToast('Standort gesetzt – wird mit der echten Umgebung abgeglichen');
-    void autoAlign({ lat, lon, north: 0 });
+    const kind = project.site?.kind;
+    setSite({ lat, lon, label, north: 0, mode: undefined, level: undefined });
+    showToast('Standort gesetzt – wird in die echte Umgebung eingepasst');
+    void autoAlign({ lat, lon, north: 0, kind });
   };
 
   const search = async () => {
@@ -213,10 +209,43 @@ export function SiteSection({ project }: { project: Project }) {
       {site && (
         <>
           <div className="row-actions" style={{ marginBottom: 8 }}>
-            <button className="btn sm primary" onClick={() => void autoAlign(site)} disabled={align?.kind === 'busy'}>
-              <Icon name="pin" size={15} /> Am echten Gebäude ausrichten
+            <button className="btn sm primary" onClick={() => void autoAlign({ ...site, level: undefined })} disabled={align?.kind === 'busy'}>
+              <Icon name="pin" size={15} /> Neu in die Umgebung einpassen
             </button>
           </div>
+          <div className="field">
+            <span>Art der Immobilie</span>
+            <div className="segmented">
+              {(
+                [
+                  ['auto', 'Automatisch'],
+                  ['flat', 'Wohnung'],
+                  ['house', 'Haus'],
+                ] as const
+              ).map(([k, l]) => (
+                <button key={k} aria-pressed={(site.kind ?? 'auto') === k} onClick={() => void autoAlign({ ...site, kind: k, level: undefined })}>
+                  {l}
+                </button>
+              ))}
+            </div>
+          </div>
+          {site.mode === 'flat' && (site.hostLevels ?? 0) > project.floors.length && (
+            <label className="field">
+              <span>Stockwerk im Gebäude (0 = EG)</span>
+              <span className="num">
+                <input
+                  inputMode="numeric"
+                  aria-label="Stockwerk im Gebäude"
+                  value={site.level ?? 0}
+                  onChange={(e) => {
+                    const v = parseInt(e.target.value, 10);
+                    if (Number.isFinite(v)) setSite({ level: Math.max(0, Math.min((site.hostLevels ?? 1) - project.floors.length, v)) });
+                  }}
+                />
+                <em>von {(site.hostLevels ?? 1) - 1}</em>
+              </span>
+            </label>
+          )}
           <label className="field">
             <span>Ausrichtung (Plan-Oben zeigt nach)</span>
             <span className="num">
