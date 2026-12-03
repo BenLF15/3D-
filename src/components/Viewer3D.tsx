@@ -297,6 +297,12 @@ export function Viewer3D() {
         if (mx || mz || turn) {
           w.pos.x += mx;
           w.pos.z += mz;
+          // Movement frame: stay on the plot (a little inside the hedge).
+          const pl = plotRef.current;
+          if (pl) {
+            w.pos.x = Math.max(pl.minX + 0.6, Math.min(pl.maxX - 0.6, w.pos.x));
+            w.pos.z = Math.max(pl.minY + 0.6, Math.min(pl.maxY - 0.6, w.pos.z));
+          }
           // Collision: push out of walls (two passes for corners).
           for (let pass = 0; pass < 2; pass++) {
             for (const s of collRef.current[w.floor] ?? []) {
@@ -354,6 +360,12 @@ export function Viewer3D() {
           controls.target.lerpVectors(ctx.tween.from[1], ctx.tween.to[1], e);
           if (t >= 1) ctx.tween = null;
           ctx.dirty = true;
+        }
+        // Keep the orbit target on the plot.
+        const pl = plotRef.current;
+        if (pl) {
+          controls.target.x = Math.max(pl.minX, Math.min(pl.maxX, controls.target.x));
+          controls.target.z = Math.max(pl.minY, Math.min(pl.maxY, controls.target.z));
         }
         controls.update();
       }
@@ -474,6 +486,7 @@ export function Viewer3D() {
   const sunRef = useRef({ day: sunDay, hour: sunHour });
   sunRef.current = { day: sunDay, hour: sunHour };
   const sunSite = site ?? DEFAULT_SITE;
+  const plotRef = useRef<{ minX: number; minY: number; maxX: number; maxY: number } | null>(null);
   const [lightMode, setLightMode] = useState<'auto' | 'on' | 'off'>('auto');
   const lightModeRef = useRef(lightMode);
   lightModeRef.current = lightMode;
@@ -497,7 +510,7 @@ export function Viewer3D() {
       ctx.renderer.toneMappingExposure = 0.75 + 0.3 * day;
       const horizon = new THREE.Color().setHSL(0.58, 0.25 * day, 0.08 + 0.72 * day);
       ctx.scene.fog = new THREE.Fog(horizon, 140, 380);
-      (ctx.ground.material as THREE.MeshStandardMaterial).color = new THREE.Color('#9aa38a').multiplyScalar(0.35 + 0.65 * day);
+      (ctx.ground.material as THREE.MeshStandardMaterial).color = new THREE.Color(P.site?.ground === '3d' ? '#a3a596' : '#9aa38a').multiplyScalar(0.35 + 0.65 * day);
 
       // Interior: daylight through the windows follows the sun; room lights switch on at dusk.
       const mode = lightModeRef.current;
@@ -518,14 +531,25 @@ export function Viewer3D() {
   }
 
   useEffect(() => {
+    applyLighting();
+  }, [site, sunDay, sunHour, lightMode, project.floors, dark]);
+
+  // Surroundings and the plot frame only change with the location or the building.
+  const margin = project.settings.plotMargin ?? 10;
+  const fence = project.settings.plotFence ?? true;
+  useEffect(() => {
     const ctx = ctxRef.current;
     if (!ctx) return;
-    applyLighting();
     const f0 = project.floors[0];
-    const b = floorBounds(f0);
-    const origin = b ? { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 } : { x: 0, y: 0 };
-    void ctx.env.update(site, origin, f0.rooms.map((r) => r.points));
-  }, [site, sunDay, sunHour, lightMode, project.floors, dark]);
+    const b = floorBounds(f0) ?? { minX: -4, minY: -4, maxX: 4, maxY: 4 };
+    const origin = { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 };
+    const plot = { minX: b.minX - margin, minY: b.minY - margin, maxX: b.maxX + margin, maxY: b.maxY + margin, fence };
+    plotRef.current = plot;
+    // The orbit camera stays around the plot.
+    const diag = Math.hypot(plot.maxX - plot.minX, plot.maxY - plot.minY);
+    ctx.controls.maxDistance = Math.max(25, diag * 1.4);
+    void ctx.env.update(site, origin, f0.rooms.map((r) => r.points), plot);
+  }, [site, project.floors, margin, fence]);
 
   // ---------- selection outline ----------
   useEffect(() => {
@@ -673,7 +697,7 @@ export function Viewer3D() {
       {site && (
         <>
           <div className={`attribution ${walking ? 'top' : ''}`}>
-            {[site.ground !== 'none' ? TILE_ATTRIBUTION[site.ground] : null, site.neighbors ? 'Gebäude © OpenStreetMap' : null].filter(Boolean).join(' · ')}
+            {[site.ground === 'map' || site.ground === 'satellite' ? TILE_ATTRIBUTION[site.ground] : null, site.ground === '3d' || site.neighbors ? 'Umgebung © OpenStreetMap-Mitwirkende' : null].filter(Boolean).join(' · ')}
           </div>
         </>
       )}

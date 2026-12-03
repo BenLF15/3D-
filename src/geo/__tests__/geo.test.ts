@@ -52,3 +52,41 @@ describe('sunTimes', () => {
     expect(dec.set! - dec.rise!).toBeLessThan(8);
   });
 });
+
+describe('parseSurroundings', () => {
+  it('reads buildings with height and roof, roads, areas and trees', async () => {
+    const { parseSurroundings } = await import('../geo');
+    const site = { lat: 50.11, lon: 8.68 };
+    const sq = (dLat: number, dLon: number, s: number) => {
+      const g = [
+        [0, 0],
+        [0, s],
+        [s, s],
+        [s, 0],
+        [0, 0],
+      ].map(([a, b]) => ({ lat: site.lat + dLat + a, lon: site.lon + dLon + b }));
+      return g;
+    };
+    const data = parseSurroundings(
+      {
+        elements: [
+          { type: 'way', geometry: sq(0.0002, 0, 0.0001), tags: { building: 'house', 'building:levels': '2' } },
+          { type: 'way', geometry: sq(-0.0003, 0, 0.0001), tags: { building: 'apartments', height: '18' } },
+          { type: 'way', geometry: [{ lat: 50.11, lon: 8.679 }, { lat: 50.11, lon: 8.681 }], tags: { highway: 'residential' } },
+          { type: 'way', geometry: [{ lat: 50.1101, lon: 8.679 }, { lat: 50.1101, lon: 8.681 }], tags: { highway: 'footway' } },
+          { type: 'way', geometry: sq(0.0005, 0.0005, 0.0002), tags: { leisure: 'park' } },
+          { type: 'node', lat: 50.1102, lon: 8.6801, tags: { natural: 'tree' } },
+        ],
+      },
+      site,
+    );
+    expect(data.buildings).toHaveLength(2);
+    expect(data.buildings[0].roof).toBe('pitched');
+    expect(data.buildings[0].height).toBe(7);
+    expect(data.buildings[1].roof).toBe('flat');
+    expect(data.buildings[1].height).toBe(18);
+    expect(data.roads.map((r) => r.kind)).toEqual(['road', 'path']);
+    expect(data.areas[0].kind).toBe('green');
+    expect(data.trees).toHaveLength(1);
+  });
+});

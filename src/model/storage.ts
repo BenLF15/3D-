@@ -136,7 +136,7 @@ export function normalizeProject(raw: unknown): Project {
   if (!raw || typeof raw !== 'object') throw new Error('Keine gültige Projektdatei.');
   const r = raw as Partial<Project> & Record<string, unknown>;
   const now = Date.now();
-  const settings = { wallHeight: 2.6, wallThickness: 0.12, grid: 0.25, showDimensions: true, ...(r.settings ?? {}) };
+  const settings = { wallHeight: 2.6, wallThickness: 0.12, grid: 0.25, showDimensions: true, plotMargin: 10, plotFence: true, ...(r.settings ?? {}) };
   let floors: Floor[];
   if (Array.isArray(r.floors) && r.floors.length) {
     floors = r.floors.map((f, i) => normalizeFloor(f as Floor & Record<string, unknown>, i, settings.wallHeight));
@@ -155,7 +155,7 @@ export function normalizeProject(raw: unknown): Project {
   };
 }
 
-const SITE_DEFAULTS = { label: '', north: 0, ground: 'map' as const, neighbors: true };
+const SITE_DEFAULTS = { label: '', north: 0, ground: '3d' as const, neighbors: true };
 
 function validSite(s: unknown): s is NonNullable<Project['site']> {
   if (!s || typeof s !== 'object') return false;

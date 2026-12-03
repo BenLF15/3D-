@@ -363,6 +363,12 @@ function ProjectSettings({ project, floor, isMobile }: { project: Project; floor
         />
         <p className="muted">Gilt für alle Wände dieser Etage. Treppen passen ihre Höhe automatisch an.</p>
       </div>
+      <div className="section">
+        <h4 className="eyebrow">Grundstück & Bewegungsrahmen</h4>
+        <NumberField label="Abstand rund ums Haus" value={s.plotMargin ?? 10} min={2} max={60} step={1} digits={0} onCommit={(v) => set({ plotMargin: v })} />
+        <Toggle label="Hecke als Grundstücksgrenze" value={s.plotFence ?? true} onChange={(v) => set({ plotFence: v })} />
+        <p className="muted">In 3D bleibt die Kamera auf dem Grundstück, und in der Begehung kannst du dich nur innerhalb dieses Rahmens bewegen.</p>
+      </div>
       <SiteSection project={project} />
       <div className="section">
         <h4 className="eyebrow">Neue Wände</h4>

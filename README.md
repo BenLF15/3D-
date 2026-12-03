@@ -59,8 +59,12 @@ Grenzen: Schräg fotografierte Pläne, nur als Umriss gezeichnete Wände und nic
 
 In den Projekteinstellungen unter „Standort & Umgebung“ lässt sich eine Adresse suchen (OpenStreetMap Nominatim) oder der GPS-Standort des Geräts übernehmen. Mit der Ausrichtung („Plan-Oben zeigt nach …“) wird das Haus gedreht, bis es auf dem Luftbild passt. In 3D erscheinen dann:
 
-- der echte Boden als **Luftbild** (Esri World Imagery) oder **Karte** (OpenStreetMap),
-- **Nachbarhäuser** als 3D-Blöcke aus OpenStreetMap, mit Höhen aus Geschosszahl oder Höhenangabe,
+- eine **3D-Umgebung** aus OpenStreetMap (Standard):
+  - Nachbarhäuser mit Putzfassaden, Fensterreihen pro Geschoss und Flach- oder Walmdach
+  - Straßen mit Gehwegen, Fuß- und Radwege
+  - Grünflächen, Parks, Wald und Wasser
+  - Bäume
+- wahlweise der Boden als **Luftbild** (Esri World Imagery) oder **Karte** (OpenStreetMap),
 - ein **Himmel** mit **Sonnenstand** und passendem Schattenwurf.
 
 **Zeitregler:** In 3D und in der Begehung lassen sich Tageszeit und Jahreszeit mit zwei Reglern verschieben, auch ohne gesetzten Standort (dann gilt die Mitte Deutschlands). Angezeigt werden Sonnenaufgang, Sonnenuntergang, Sonnenhöhe und Himmelsrichtung. Es gibt Schnellwahlen (Morgen, Mittag, Abend, Nacht; Frühling, Sommer, Herbst, Winter) und Zeitraffer für einen ganzen Tag oder ein ganzes Jahr.
@@ -71,6 +75,10 @@ In den Projekteinstellungen unter „Standort & Umgebung“ lässt sich eine Adr
 - Im Zeitregler lässt sich „Licht innen“ auf Automatisch, An oder Aus stellen.
 
 Links öffnen den Standort in Google Maps, Google Earth und OpenStreetMap. Google Maps lässt sich nicht kostenlos direkt einbinden, deshalb nutzt die App freie Kartendienste. Die Quellen stehen in der 3D-Ansicht. Im Plan zeigt ein Nordpfeil die Himmelsrichtung.
+
+## Grundstück und Bewegungsrahmen
+
+Um das Haus liegt ein Grundstück mit Rasen und optionaler Hecke. Der Abstand ist in den Projekteinstellungen einstellbar (Standard 10 m). In der 3D-Ansicht bleibt die Kamera auf das Grundstück gerichtet und zoomt nicht beliebig weit heraus. In der Begehung kann man sich nur innerhalb des Rahmens bewegen.
 
 ## Synchronisierung zwischen Geräten
 
