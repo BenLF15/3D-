@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { enToPlan, loadGround, loadSurroundings, planDir, planToEn, sunPosition, type GroundKind, type Surroundings } from '../geo/geo';
 import { centroid, pointInPolygon } from '../model/geometry';
 import type { Site, Vec2 } from '../model/types';
@@ -116,11 +117,11 @@ export class SiteEnvironment {
   private groundKey = '';
   private surKey = '';
   private plotKey = '';
-  private token = 0;
   private mats = new Map<string, THREE.Material>();
 
   constructor(private scene: THREE.Scene, private onChange: () => void) {
     this.sky.scale.setScalar(1000);
+    this.sky.renderOrder = -100; // drawn first; flat ground layers paint over it
     const u = this.sky.material.uniforms;
     u.turbidity.value = 5;
     u.rayleigh.value = 1.4;
@@ -144,7 +145,6 @@ export class SiteEnvironment {
    * coordinates; `house` lists room outlines so the building's own OSM outline is skipped.
    */
   async update(site: Site | undefined, origin: Vec2, house: Vec2[][], plot: Plot) {
-    const t = ++this.token;
     this.sky.visible = true;
     this.buildPlot(plot);
 
@@ -156,13 +156,13 @@ export class SiteEnvironment {
       if (imageGround) {
         try {
           const img = await loadGround(site, site.ground as GroundKind);
-          if (t !== this.token) {
-            this.groundKey = ''; // superseded: let the next update retry
-            return;
-          }
+          // Only use the result if nobody asked for a different ground meanwhile.
+          if (this.groundKey !== gKey) return;
+          this.disposeGround();
           if (img.loaded > 0) this.buildGround(img, site, origin);
         } catch {
-          /* offline: plain ground stays */
+          // Offline: plain ground stays; allow a retry on the next update.
+          if (this.groundKey === gKey) this.groundKey = '';
         }
       }
     }
@@ -175,13 +175,13 @@ export class SiteEnvironment {
       if (want3d) {
         try {
           const data = await loadSurroundings(site);
-          if (t !== this.token) {
-            this.surKey = '';
-            return;
-          }
+          // A newer location/orientation was requested meanwhile: drop this result.
+          if (this.surKey !== sKey) return;
+          this.clear(this.surroundings);
           this.buildSurroundings(data, site, origin, house, plot);
         } catch {
-          /* service unavailable */
+          // Service unavailable: allow a retry on the next update.
+          if (this.surKey === sKey) this.surKey = '';
         }
       }
     }
@@ -209,6 +209,7 @@ export class SiteEnvironment {
     }
     uv.needsUpdate = true;
     const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: tex, roughness: 1, metalness: 0 }));
+    flatLayer(m, LAYER.image);
     m.position.set(origin.x, -0.009, origin.y);
     m.receiveShadow = true;
     this.ground = m;
@@ -235,6 +236,7 @@ export class SiteEnvironment {
     // Just below the building's floors (which sit at +0.002).
     lawn.position.set((p.minX + p.maxX) / 2, -0.004, (p.minY + p.maxY) / 2);
     lawn.receiveShadow = true;
+    flatLayer(lawn, LAYER.lawn);
     this.plot.add(lawn);
     // Kerb around the plot, plus a low hedge if wanted.
     const kerb = this.mat('kerb', () => new THREE.MeshStandardMaterial({ color: '#cfc8bd', roughness: 0.9 }));
@@ -263,6 +265,41 @@ export class SiteEnvironment {
 
   // ---------------------------------------------------------------- OSM surroundings
 
+  /** Geometries collected per material and merged into one mesh each (few draw calls even in dense cities). */
+  private batches = new Map<string, { mat: THREE.Material; geos: THREE.BufferGeometry[]; cast: boolean; layer?: number }>();
+
+  private batch(key: string, mat: THREE.Material, geo: THREE.BufferGeometry, cast: boolean, layer?: number) {
+    let b = this.batches.get(key);
+    if (!b) {
+      b = { mat, geos: [], cast, layer };
+      this.batches.set(key, b);
+    }
+    const g = geo.index ? geo.toNonIndexed() : geo;
+    if (g !== geo) geo.dispose();
+    if (!g.getAttribute('uv')) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.getAttribute('position').count * 2), 2));
+    if (!g.getAttribute('normal')) g.computeVertexNormals();
+    for (const name of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(name)) g.deleteAttribute(name);
+    g.clearGroups();
+    b.geos.push(g);
+  }
+
+  private flush() {
+    for (const b of this.batches.values()) {
+      if (!b.geos.length) continue;
+      const merged = mergeGeometries(b.geos, false);
+      b.geos.forEach((g) => g.dispose());
+      if (!merged) continue;
+      const m = new THREE.Mesh(merged, b.mat);
+      m.castShadow = b.cast;
+      m.receiveShadow = true;
+      m.matrixAutoUpdate = false;
+      m.updateMatrix();
+      if (b.layer !== undefined) flatLayer(m, b.layer);
+      this.surroundings.add(m);
+    }
+    this.batches.clear();
+  }
+
   private buildSurroundings(data: Surroundings, site: Site, origin: Vec2, house: Vec2[][], plot: Plot) {
     const toPlan = (p: { east: number; north: number }) => enToPlan(p.east, p.north, site, origin);
     const inPlot = (q: Vec2) => q.x > plot.minX && q.x < plot.maxX && q.y > plot.minY && q.y < plot.maxY;
@@ -281,10 +318,9 @@ export class SiteEnvironment {
         const geo = new THREE.ShapeGeometry(shape);
         geo.rotateX(-Math.PI / 2);
         // ShapeGeometry UVs are plan meters already.
-        const m = new THREE.Mesh(geo, areaMat(a.kind === 'paved' ? 'paving' : a.kind));
-        m.position.y = a.kind === 'paved' ? -0.0075 : -0.008;
-        m.receiveShadow = true;
-        this.surroundings.add(m);
+        geo.translate(0, a.kind === 'paved' ? -0.0075 : -0.008, 0);
+        const k = a.kind === 'paved' ? 'paving' : a.kind;
+        this.batch(`area-${k}`, areaMat(k), geo, false, a.kind === 'paved' ? LAYER.paved : LAYER.area);
         if (a.kind === 'wood') this.forest(pts);
       }
       const asphalt = this.mat('asphalt', () => new THREE.MeshStandardMaterial({ map: groundTexture('asphalt'), roughness: 0.95 }));
@@ -292,9 +328,9 @@ export class SiteEnvironment {
       for (const r of data.roads) {
         const pts = r.en.map(toPlan);
         if (r.kind === 'road') {
-          this.ribbon(pts, r.width + 4.4, paving, -0.0065); // sidewalks
-          this.ribbon(pts, r.width, asphalt, -0.006);
-        } else this.ribbon(pts, r.width, paving, -0.006);
+          this.ribbon(pts, r.width + 4.4, paving, -0.0065, 'sidewalk', LAYER.sidewalk); // sidewalks
+          this.ribbon(pts, r.width, asphalt, -0.006, 'asphalt', LAYER.road);
+        } else this.ribbon(pts, r.width, paving, -0.006, 'path', LAYER.road);
       }
     }
 
@@ -308,10 +344,11 @@ export class SiteEnvironment {
       const trees = data.trees.map(toPlan).filter((q) => !inPlot(q));
       this.trees(trees);
     }
+    this.flush();
   }
 
   /** A flat band along a polyline (roads, paths). */
-  private ribbon(pts: Vec2[], width: number, mat: THREE.Material, y: number) {
+  private ribbon(pts: Vec2[], width: number, mat: THREE.Material, y: number, key: string, layer: number) {
     if (pts.length < 2) return;
     const hw = width / 2;
     const pos: number[] = [];
@@ -344,9 +381,7 @@ export class SiteEnvironment {
     // Make sure normals point up whatever the winding.
     const n = geo.attributes.normal;
     for (let i = 0; i < n.count; i++) n.setXYZ(i, 0, 1, 0);
-    const m = new THREE.Mesh(geo, mat);
-    m.receiveShadow = true;
-    this.surroundings.add(m);
+    this.batch(`ribbon-${key}`, mat, geo, false, layer);
   }
 
   private building(pts: Vec2[], b: Surroundings['buildings'][number]) {
@@ -363,16 +398,19 @@ export class SiteEnvironment {
     const shape = new THREE.Shape(pts.map((q) => new THREE.Vector2(q.x, -q.y)));
     const geo = new THREE.ExtrudeGeometry(shape, { depth: wallH, bevelEnabled: false });
     geo.rotateX(-Math.PI / 2);
-    const m = new THREE.Mesh(geo, [pitched ? roofTiles : roofFlat, wall]);
-    m.castShadow = true;
-    m.receiveShadow = true;
-    this.surroundings.add(m);
+    const [caps, sides] = splitGroups(geo);
+    this.batch(pitched ? 'roof-tiles' : 'roof-flat', pitched ? roofTiles : roofFlat, caps, true);
+    this.batch(`facade-${color}-${seed % 3}`, wall, sides, true);
     // Darker plinth so buildings sit on the ground.
     const pg = new THREE.ExtrudeGeometry(shape, { depth: 0.5, bevelEnabled: false });
     pg.rotateX(-Math.PI / 2);
-    pg.scale(1.002, 1, 1.002);
-    const p = new THREE.Mesh(pg, plinth);
-    this.surroundings.add(p);
+    const [, plinthSides] = splitGroups(pg);
+    // Push the plinth a hair outwards so it doesn't flicker against the facade.
+    const c0 = centroid(pts);
+    plinthSides.translate(-c0.x, 0, -c0.y);
+    plinthSides.scale(1.004, 1, 1.004);
+    plinthSides.translate(c0.x, 0, c0.y);
+    this.batch('plinth', plinth, plinthSides, false);
 
     if (pitched) {
       // Hip roof: the outline joined to a smaller copy of itself, raised to the ridge.
@@ -392,9 +430,7 @@ export class SiteEnvironment {
       const rg = new THREE.BufferGeometry();
       rg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
       rg.computeVertexNormals();
-      const roof = new THREE.Mesh(rg, this.mat('roof-tiles-2', () => new THREE.MeshStandardMaterial({ color: '#8f4f3a', roughness: 0.85, side: THREE.DoubleSide })));
-      roof.castShadow = true;
-      this.surroundings.add(roof);
+      this.batch('roof-hip', this.mat('roof-tiles-2', () => new THREE.MeshStandardMaterial({ color: '#8f4f3a', roughness: 0.85, side: THREE.DoubleSide })), rg, true);
     }
   }
 
@@ -486,4 +522,49 @@ function areaOf(pts: Vec2[]) {
     a += p.x * q.y - q.x * p.y;
   }
   return a / 2;
+}
+
+/** Splits a geometry with groups (e.g. ExtrudeGeometry: 0 = caps, 1 = sides) into one geometry per material index. */
+function splitGroups(geo: THREE.BufferGeometry): THREE.BufferGeometry[] {
+  const out: THREE.BufferGeometry[] = [];
+  const src = geo.index ? geo.toNonIndexed() : geo;
+  const byMat = new Map<number, { start: number; count: number }[]>();
+  for (const g of src.groups) {
+    const list = byMat.get(g.materialIndex ?? 0) ?? [];
+    list.push({ start: g.start, count: g.count });
+    byMat.set(g.materialIndex ?? 0, list);
+  }
+  for (const idx of [...byMat.keys()].sort()) {
+    const ranges = byMat.get(idx)!;
+    const part = new THREE.BufferGeometry();
+    for (const name of ['position', 'normal', 'uv']) {
+      const attr = src.getAttribute(name) as THREE.BufferAttribute | undefined;
+      if (!attr) continue;
+      const total = ranges.reduce((s, r) => s + r.count, 0);
+      const arr = new Float32Array(total * attr.itemSize);
+      let o = 0;
+      for (const r of ranges) {
+        arr.set((attr.array as Float32Array).subarray(r.start * attr.itemSize, (r.start + r.count) * attr.itemSize), o);
+        o += r.count * attr.itemSize;
+      }
+      part.setAttribute(name, new THREE.BufferAttribute(arr, attr.itemSize));
+    }
+    out[idx] = part;
+  }
+  if (src !== geo) src.dispose();
+  geo.dispose();
+  return out;
+}
+
+/**
+ * Flat ground layers lie only millimetres apart; with the depth buffer they flicker against each
+ * other in the distance (z-fighting). Instead they skip depth writes and are painted in a fixed
+ * order before everything else – nothing in the scene lies below them.
+ */
+export const LAYER = { base: -50, image: -40, area: -30, paved: -29, sidewalk: -28, road: -27, lawn: -20 } as const;
+
+export function flatLayer(m: THREE.Mesh, order: number) {
+  m.renderOrder = order;
+  const mats = Array.isArray(m.material) ? m.material : [m.material];
+  for (const mat of mats) mat.depthWrite = false;
 }

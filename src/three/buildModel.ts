@@ -262,6 +262,8 @@ export function buildModel(p: Project, dark: boolean): BuiltModel {
     storey.add(fixture);
     ceilings.push(fixture);
   }
+  // Daylight: one light per room (summed over its windows) keeps the light count – and shader cost – low.
+  const daylight = new Map<number, { x: number; y: number; z: number; base: number; n: number }>();
   for (const o of fl.openings) {
     if (o.kind !== 'window') continue;
     const w = fl.walls.find((x) => x.id === o.wallId);
@@ -284,10 +286,23 @@ export function buildModel(p: Project, dark: boolean): BuiltModel {
       if (t !== null) free = Math.min(free, t - other.thickness / 2);
     }
     const inset = Math.max(0.3, Math.min(1.4, free * 0.45));
-    const l = new THREE.PointLight('#eef4ff', 0, 8, 1.6);
-    l.position.set(start.x + dir.x * inset, Math.min(fl.height - 0.3, o.sill + o.height * 0.8), start.y + dir.y * inset);
+    const px = start.x + dir.x * inset;
+    const pz = start.y + dir.y * inset;
+    const ri = fl.rooms.findIndex((r) => pointInPolygon({ x: c.x + dir.x * off, y: c.y + dir.y * off }, r.points));
+    const acc = daylight.get(ri) ?? { x: 0, y: 0, z: 0, base: 0, n: 0 };
+    const wgt = o.width * o.height;
+    acc.x += px * wgt;
+    acc.z += pz * wgt;
+    acc.y += Math.min(fl.height - 0.3, o.sill + o.height * 0.8) * wgt;
+    acc.n += wgt;
+    acc.base += wgt * 1.7;
+    daylight.set(ri, acc);
+  }
+  for (const acc of daylight.values()) {
+    const l = new THREE.PointLight('#eef4ff', 0, 9, 1.6);
+    l.position.set(acc.x / acc.n, acc.y / acc.n, acc.z / acc.n);
     storey.add(l);
-    lights.push({ light: l, kind: 'window', base: o.width * o.height * 1.7 });
+    lights.push({ light: l, kind: 'window', base: acc.base });
   }
   });
 

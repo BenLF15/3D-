@@ -286,6 +286,13 @@ export async function loadSurroundings(site: { lat: number; lon: number }, radiu
   if (!r.ok) throw new Error(`Umgebungsdaten nicht verfügbar (${r.status}).`);
   const out = parseSurroundings(await r.json(), site);
   try {
+    // Keep only the most recent locations so the cache never crowds out the projects.
+    const old: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k?.startsWith('hs3d.surroundings.') && k !== key) old.push(k);
+    }
+    old.slice(0, Math.max(0, old.length - 3)).forEach((k) => localStorage.removeItem(k));
     localStorage.setItem(key, JSON.stringify(out));
   } catch {
     /* storage full: skip cache */

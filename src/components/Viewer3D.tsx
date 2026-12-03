@@ -6,7 +6,7 @@ import { centroid, floorBounds, floorElevation, polygonArea, pointInPolygon, pro
 import { useEditor } from '../model/store';
 import type { Floor, Vec2 } from '../model/types';
 import { applyWallCut, buildModel, type BuiltModel } from '../three/buildModel';
-import { SiteEnvironment } from '../three/environment';
+import { LAYER, SiteEnvironment, flatLayer } from '../three/environment';
 import { DEFAULT_SITE, TILE_ATTRIBUTION, dateFor, dayOfYear } from '../geo/geo';
 import { SunControl } from './SunControl';
 import { useTheme } from '../theme';
@@ -36,6 +36,8 @@ interface Ctx {
   model: BuiltModel | null;
   selBox: THREE.BoxHelper | null;
   dirty: boolean;
+  /** Shadow map needs re-rendering (geometry or sun changed). Camera moves alone don't need it. */
+  shadows: boolean;
   tween: { from: [THREE.Vector3, THREE.Vector3]; to: [THREE.Vector3, THREE.Vector3]; t0: number; dur: number } | null;
   walk: { pos: THREE.Vector3; yaw: number; pitch: number; target: THREE.Vector3 | null; floor: number; eyeY: number; onStairs: boolean; lastU: number };
   keys: Set<string>;
@@ -115,6 +117,8 @@ export function Viewer3D() {
     renderer.toneMappingExposure = 1.05;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
+    // The scene is mostly static: re-render shadows only when something changed.
+    renderer.shadowMap.autoUpdate = false;
     host.appendChild(renderer.domElement);
     renderer.domElement.setAttribute('aria-label', '3D-Ansicht der Wohnung');
     renderer.domElement.tabIndex = 0;
@@ -148,6 +152,7 @@ export function Viewer3D() {
     const ground = new THREE.Mesh(new THREE.CircleGeometry(200, 64), new THREE.MeshStandardMaterial({ color: '#e9e3da', roughness: 1 }));
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -0.01;
+    flatLayer(ground, LAYER.base);
     ground.receiveShadow = true;
     scene.add(ground);
 
@@ -161,11 +166,12 @@ export function Viewer3D() {
       model: null,
       selBox: null,
       dirty: true,
+      shadows: true,
       tween: null,
       walk: { pos: new THREE.Vector3(), yaw: 0, pitch: 0, target: null, floor: 0, eyeY: EYE, onStairs: false, lastU: 0 },
       keys: new Set(),
       env: new SiteEnvironment(scene, () => {
-        if (ctxRef.current) ctxRef.current.dirty = true;
+        if (ctxRef.current) ctxRef.current.dirty = ctxRef.current.shadows = true;
       }),
       hemi,
     };
@@ -382,7 +388,7 @@ export function Viewer3D() {
           const vis = walking || showAllRef.current || s.index <= active;
           if (s.group.visible !== vis) {
             s.group.visible = vis;
-            ctx.dirty = true;
+            ctx.dirty = ctx.shadows = true;
           }
         }
         for (const entry of ctx.model.walls) {
@@ -405,13 +411,17 @@ export function Viewer3D() {
             entry.cut += (target - entry.cut) * Math.min(1, dt * 10);
             if (Math.abs(entry.cut - target) < 0.004) entry.cut = target;
             applyWallCut(entry, entry.cut);
-            ctx.dirty = true;
+            ctx.dirty = ctx.shadows = true;
           }
         }
       }
 
       if (ctx.selBox) ctx.selBox.update();
       if (ctx.dirty || walking) {
+        if (ctx.shadows) {
+          renderer.shadowMap.needsUpdate = true;
+          ctx.shadows = false;
+        }
         renderer.render(scene, camera);
         ctx.dirty = false;
       }
@@ -472,7 +482,7 @@ export function Viewer3D() {
       fitPending.current = false;
       flyTo('persp', false);
     }
-    ctx.dirty = true;
+    ctx.dirty = ctx.shadows = true;
   }, [project, dark]);
 
   // ---------- surroundings: map ground, neighbours, sky and sun ----------
@@ -524,10 +534,12 @@ export function Viewer3D() {
           l.light.intensity = l.base * daylight;
           l.light.color.copy(winColor);
         } else l.light.intensity = l.base * lampsOn;
+        // Switched-off lights are removed from shading entirely (cheaper fragment shader).
+        l.light.visible = l.light.intensity > 0.001;
       }
       model.fixtureMat.emissiveIntensity = 2.2 * lampsOn;
     }
-    ctx.dirty = true;
+    ctx.dirty = ctx.shadows = true;
   }
 
   useEffect(() => {
@@ -584,6 +596,7 @@ export function Viewer3D() {
       ctx.camera.fov = 70;
       ctx.camera.updateProjectionMatrix();
       ctx.model?.ceilings.forEach((c) => (c.visible = true));
+      ctx.shadows = true;
       setHintVisible(true);
       const hide = () => setHintVisible(false);
       const t = setTimeout(hide, 9000);
@@ -600,6 +613,7 @@ export function Viewer3D() {
       ctx.camera.fov = 50;
       ctx.camera.updateProjectionMatrix();
       ctx.model?.ceilings.forEach((c) => (c.visible = false));
+      ctx.shadows = true;
       ctx.keys.clear();
       setRoom(null);
       flyTo(preset, false);
