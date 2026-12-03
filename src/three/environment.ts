@@ -50,7 +50,22 @@ function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext2D) => 
 
 const PLASTER = ['#efe6d8', '#e7ddcc', '#f2efe9', '#ded3c4', '#e9d9c3', '#d9d4cc', '#efe2cf', '#e3d6d0'];
 
-/** One window bay (2.6 m wide) of one storey (3 m high). */
+/** Storey height of the facade texture: window rows repeat every STOREY_H from the ground. */
+const STOREY_H = 3;
+
+/**
+ * Extruded side walls get v = 1 - height above the piece's bottom (upside down, counted from the
+ * piece). This sets v = height above the ground (`base` = the piece's bottom), so the facade
+ * stands upright with its storey lines at whole multiples of STOREY_H, and stacked pieces line up.
+ */
+function shiftV(geo: THREE.BufferGeometry, base: number) {
+  const uv = geo.getAttribute('uv');
+  if (!uv) return;
+  for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i) + base);
+  uv.needsUpdate = true;
+}
+
+/** One window bay (2.6 m wide) of one storey (STOREY_H high). */
 function facadeTexture(base: string, seed: number) {
   return canvasTex(
     128,
@@ -84,7 +99,7 @@ function facadeTexture(base: string, seed: number) {
       g.fillRect(0, 144, 128, 4);
     },
     2.6,
-    3,
+    STOREY_H,
   );
 }
 
@@ -403,10 +418,13 @@ export class SiteEnvironment {
    */
   private hostBuilding(pts: Vec2[], b: Surroundings['buildings'][number], floors: Floor[], level: number) {
     const levels = Math.max(1, b.levels);
-    const storeyH = Math.max(2.8, b.height / levels);
+    // The flat takes whole storeys of the building, on the same grid as the facade's window rows,
+    // so the building's windows line up above and below it.
+    const storeyH = STOREY_H;
     const lvl = Math.max(0, Math.min(level, levels - floors.length));
     const elevation = lvl * storeyH;
-    const aptH = floors.reduce((sum, f) => sum + f.height + SLAB, 0);
+    const flatH = floors.reduce((sum, f) => sum + f.height + SLAB, 0);
+    const aptH = Math.max(floors.length, Math.ceil(flatH / storeyH - 0.05)) * storeyH;
     const top = Math.max(b.height, elevation + aptH);
 
     // Below the flat.
@@ -485,6 +503,7 @@ export class SiteEnvironment {
       const geo = new THREE.ExtrudeGeometry(shape, { depth: aptH, bevelEnabled: false });
       geo.rotateX(-Math.PI / 2);
       const [caps, sides] = splitGroups(geo);
+      shiftV(sides, elevation);
       this.batch('band-cut', cutTop, caps, true);
       // Outer faces get the facade, faces towards the flat and the hall are plastered.
       const [outer, inner] = splitByFace(sides, (x, z) => onOutline(x, z));
@@ -543,8 +562,11 @@ export class SiteEnvironment {
             }
         }
       const lift = proud + 0.025;
-      for (const [s0, s1] of spans) {
-        if (s1 - s0 < 0.3) continue;
+      for (const [r0, r1] of spans) {
+        if (r1 - r0 < 0.3) continue;
+        // A little past the flat's ends, so its wall ends don't show beside the skin.
+        const s0 = Math.max(0, r0 - 0.2);
+        const s1 = Math.min(len, r1 + 0.2);
         const shape = new THREE.Shape([new THREE.Vector2(s0, 0), new THREE.Vector2(s1, 0), new THREE.Vector2(s1, aptH), new THREE.Vector2(s0, aptH)]);
         for (const { c: oc, o, base: fb, t } of flatOpenings) {
           const along = (oc.x - a.x) * u.x + (oc.y - a.y) * u.y;
@@ -658,6 +680,7 @@ export class SiteEnvironment {
     geo.rotateX(-Math.PI / 2);
     if (base) geo.translate(0, base, 0);
     const [caps, sides] = splitGroups(geo);
+    shiftV(sides, base);
     this.batch(pitched ? 'roof-tiles' : 'roof-flat', pitched ? roofTiles : roofFlat, caps, true);
     this.batch(`facade-${key}`, wall, sides, true);
     if (base) {
