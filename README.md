@@ -65,6 +65,11 @@ In den Projekteinstellungen unter „Standort & Umgebung“ lässt sich eine Adr
 
 **Zeitregler:** In 3D und in der Begehung lassen sich Tageszeit und Jahreszeit mit zwei Reglern verschieben, auch ohne gesetzten Standort (dann gilt die Mitte Deutschlands). Angezeigt werden Sonnenaufgang, Sonnenuntergang, Sonnenhöhe und Himmelsrichtung. Es gibt Schnellwahlen (Morgen, Mittag, Abend, Nacht; Frühling, Sommer, Herbst, Winter) und Zeitraffer für einen ganzen Tag oder ein ganzes Jahr.
 
+**Licht in den Räumen** passt sich automatisch an:
+- Tagsüber fällt Tageslicht durch jedes Außenfenster, mit Stärke und Farbe nach Sonnenstand (mittags kühl und hell, zur Dämmerung warm und schwächer).
+- Zur Dämmerung schalten sich in jedem Raum warme Deckenleuchten ein, ebenso Steh- und Pendelleuchten.
+- Im Zeitregler lässt sich „Licht innen“ auf Automatisch, An oder Aus stellen.
+
 Links öffnen den Standort in Google Maps, Google Earth und OpenStreetMap. Google Maps lässt sich nicht kostenlos direkt einbinden, deshalb nutzt die App freie Kartendienste. Die Quellen stehen in der 3D-Ansicht. Im Plan zeigt ein Nordpfeil die Himmelsrichtung.
 
 ## Synchronisierung zwischen Geräten

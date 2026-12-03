@@ -1610,3 +1610,12 @@ a.btn {
     bottom: auto;
   }
 }
+.sun-panel .light-row {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.sun-panel .light-row .segmented button {
+  min-height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+}

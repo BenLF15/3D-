@@ -474,6 +474,9 @@ export function Viewer3D() {
   const sunRef = useRef({ day: sunDay, hour: sunHour });
   sunRef.current = { day: sunDay, hour: sunHour };
   const sunSite = site ?? DEFAULT_SITE;
+  const [lightMode, setLightMode] = useState<'auto' | 'on' | 'off'>('auto');
+  const lightModeRef = useRef(lightMode);
+  lightModeRef.current = lightMode;
 
   function applyLighting() {
     const ctx = ctxRef.current;
@@ -495,6 +498,21 @@ export function Viewer3D() {
       const horizon = new THREE.Color().setHSL(0.58, 0.25 * day, 0.08 + 0.72 * day);
       ctx.scene.fog = new THREE.Fog(horizon, 140, 380);
       (ctx.ground.material as THREE.MeshStandardMaterial).color = new THREE.Color('#9aa38a').multiplyScalar(0.35 + 0.65 * day);
+
+      // Interior: daylight through the windows follows the sun; room lights switch on at dusk.
+      const mode = lightModeRef.current;
+      const lampsOn = mode === 'on' ? 1 : mode === 'off' ? 0 : Math.max(0, Math.min(1, (6 - el) / 8));
+      const daylight = Math.max(0, Math.min(1, (el + 2) / 22));
+      const warm = new THREE.Color('#ffb877');
+      const cool = new THREE.Color('#eef4ff');
+      const winColor = warm.clone().lerp(cool, Math.max(0, Math.min(1, el / 20)));
+      for (const l of model.lights) {
+        if (l.kind === 'window') {
+          l.light.intensity = l.base * daylight;
+          l.light.color.copy(winColor);
+        } else l.light.intensity = l.base * lampsOn;
+      }
+      model.fixtureMat.emissiveIntensity = 2.2 * lampsOn;
     }
     ctx.dirty = true;
   }
@@ -507,7 +525,7 @@ export function Viewer3D() {
     const b = floorBounds(f0);
     const origin = b ? { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 } : { x: 0, y: 0 };
     void ctx.env.update(site, origin, f0.rooms.map((r) => r.points));
-  }, [site, sunDay, sunHour, project.floors, dark]);
+  }, [site, sunDay, sunHour, lightMode, project.floors, dark]);
 
   // ---------- selection outline ----------
   useEffect(() => {
@@ -669,6 +687,8 @@ export function Viewer3D() {
         approximate={!site}
         open={sunOpen}
         onOpen={setSunOpen}
+        lightMode={lightMode}
+        onLightMode={setLightMode}
         compact={walking}
       />
       {!walking && (
@@ -736,4 +756,5 @@ function disposeModel(m: BuiltModel | null) {
   m.root.traverse((o) => {
     if (o instanceof THREE.Mesh && (o.geometry instanceof THREE.ShapeGeometry || o.geometry instanceof THREE.ExtrudeGeometry)) o.geometry.dispose();
   });
+  m.fixtureMat.dispose();
 }
