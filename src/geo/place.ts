@@ -8,7 +8,7 @@
 import { findEntrance } from '../model/entrance';
 import { centroid, floorBounds, pointInPolygon, polygonArea, wallDir, wallNormal } from '../model/geometry';
 import type { Floor, Project, Vec2 } from '../model/types';
-import { buildingDirection, buildingTarget, fitToBuilding, planDirection } from './align';
+import { buildingTarget, fitToBuilding, planDirection } from './align';
 import { enToLatLon, loadSurroundings, planToEn, type EN, type Surroundings } from './geo';
 
 export type PlaceKind = 'auto' | 'flat' | 'house';
@@ -57,6 +57,14 @@ function outerOpenings(f: Floor): Outer[] {
 function footprintSamples(floors: Floor[]): Vec2[] {
   const pts: Vec2[] = [];
   for (const f of floors) {
+    // Outer faces of the walls (exact, so a flat can sit flush with a facade).
+    for (const w of f.walls) {
+      const d = wallDir(w);
+      const n = wallNormal(w);
+      const h = w.thickness / 2;
+      for (const p of [{ x: w.a.x - d.x * h, y: w.a.y - d.y * h }, { x: w.b.x + d.x * h, y: w.b.y + d.y * h }])
+        for (const sgn of [-1, 1]) pts.push({ x: p.x + n.x * h * sgn, y: p.y + n.y * h * sgn });
+    }
     const t = Math.max(0.1, ...f.walls.map((w) => w.thickness / 2));
     for (const r of f.rooms) {
       if (r.points.length < 3) continue;
@@ -131,39 +139,51 @@ function placeFlat(project: Project, data: Surroundings, site: { lat: number; lo
     .slice(0, 8);
 
   let best: { score: number; north: number; at: EN; host: (typeof hosts)[number] } | null = null;
+  // Like a real flat: one outer side flush with a facade of the building, the windows on that
+  // facade, the front door towards the inside. Slides along every facade in all four turns.
   for (const h of hosts) {
-    const dir = buildingDirection(h.bd.en);
-    if (dir === null) continue;
-    const xs = h.poly.map((p) => p.x);
-    const ys = h.poly.map((p) => p.y);
-    const minX = Math.min(...xs);
-    const maxX = Math.max(...xs);
-    const minY = Math.min(...ys);
-    const maxY = Math.max(...ys);
-    const step = Math.max(0.5, Math.sqrt(((maxX - minX) * (maxY - minY)) / 900));
-    for (let k = 0; k < 4; k++) {
-      const north = norm360(dir - planDir + k * 90);
-      const rel = samples.map((p) => planToEn(p, { north }, pc));
-      const winRel = openings.map((o) => {
-        const q = planToEn({ x: o.pos.x + o.out.x * 0.7, y: o.pos.y + o.out.y * 0.7 }, { north }, pc);
-        const inner = planToEn({ x: o.pos.x - o.out.x * 0.7, y: o.pos.y - o.out.y * 0.7 }, { north }, pc);
-        return { q, inner, kind: o.kind };
-      });
-      const doorRel = entrance ? planToEn({ x: entrance.door.x + entrance.out.x * 1.6, y: entrance.door.y + entrance.out.y * 1.6 }, { north }, pc) : null;
-      for (let x = minX; x <= maxX; x += step)
-        for (let y = minY; y <= maxY; y += step) {
-          if (!pointInPolygon({ x, y }, h.poly)) continue;
-          if (!rel.every((r) => pointInPolygon({ x: x + r.east, y: y + r.north }, h.poly))) continue;
-          // Windows should open onto the facade, the flat's door onto a hall inside the building.
+    const poly = h.poly;
+    const inside = (x: number, y: number) => pointInPolygon({ x, y }, poly);
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i];
+      const c = poly[(i + 1) % poly.length];
+      const len = Math.hypot(c.x - a.x, c.y - a.y);
+      if (len < 3) continue;
+      const u = { x: (c.x - a.x) / len, y: (c.y - a.y) / len };
+      let n = { x: u.y, y: -u.x };
+      const mid = { x: (a.x + c.x) / 2, y: (a.y + c.y) / 2 };
+      if (inside(mid.x + n.x * 0.2, mid.y + n.y * 0.2)) n = { x: -n.x, y: -n.y };
+      if (inside(mid.x + n.x * 0.2, mid.y + n.y * 0.2) || !inside(mid.x - n.x * 0.2, mid.y - n.y * 0.2)) continue;
+      const edgeDir = (Math.atan2(u.x, u.y) * 180) / Math.PI;
+      for (let k = 0; k < 4; k++) {
+        const north = norm360(edgeDir - planDir + k * 90);
+        const rel = samples.map((p) => P(planToEn(p, { north }, pc)));
+        const dot = (p: Vec2, v: Vec2) => p.x * v.x + p.y * v.y;
+        const maxN = Math.max(...rel.map((r) => dot(r, n)));
+        const minU = Math.min(...rel.map((r) => dot(r, u)));
+        const maxU = Math.max(...rel.map((r) => dot(r, u)));
+        if (maxU - minU > len + 0.5) continue;
+        const wins = openings.map((o) => ({
+          kind: o.kind,
+          q: P(planToEn({ x: o.pos.x + o.out.x * 0.35, y: o.pos.y + o.out.y * 0.35 }, { north }, pc)),
+        }));
+        const door = entrance ? P(planToEn({ x: entrance.door.x + entrance.out.x * 1.6, y: entrance.door.y + entrance.out.y * 1.6 }, { north }, pc)) : null;
+        for (let t = -minU; t <= len - maxU + 1e-6; t += 0.5) {
+          // The flat's outermost wall face sits exactly on the facade line.
+          const at = { x: a.x + u.x * t - n.x * maxN, y: a.y + u.y * t - n.y * maxN };
+          let outside = 0;
+          for (const r of rel) if (!inside(at.x + r.x - n.x * 0.08, at.y + r.y - n.y * 0.08)) outside++;
+          if (outside > rel.length * 0.02) continue;
           let score = 0;
-          for (const w of winRel) {
+          for (const w of wins) {
             if (w.kind !== 'window') continue;
-            score += pointInPolygon({ x: x + w.q.east, y: y + w.q.north }, h.poly) ? -1 : 2;
+            score += inside(at.x + w.q.x, at.y + w.q.y) ? -1 : 2;
           }
-          if (doorRel) score += pointInPolygon({ x: x + doorRel.east, y: y + doorRel.north }, h.poly) ? 3 : -4;
-          score -= Math.hypot(x, y) * 0.01 + h.dist * 0.01;
-          if (!best || score > best.score) best = { score, north, at: { east: x, north: y }, host: h };
+          if (door) score += inside(at.x + door.x, at.y + door.y) ? 3 : -4;
+          score -= Math.hypot(at.x, at.y) * 0.01 + h.dist * 0.01;
+          if (!best || score > best.score) best = { score, north, at: { east: at.x, north: at.y }, host: h };
         }
+      }
     }
   }
   if (!best) return null;

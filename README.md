@@ -68,8 +68,8 @@ In den Projekteinstellungen unter „Standort & Umgebung“ lässt sich eine Adr
 **Automatisches Einpassen in die echte Umgebung:** Nach dem Setzen des Standorts vergleicht die App den Grundriss mit den Gebäuden aus OpenStreetMap und setzt die Immobilie passend ein:
 - **Wohnung** (Projektname wie „Wohnung“, „Penthouse“ oder „Loft“, oder eine Gegend mit vielen mehrgeschossigen Häusern): Die Wohnung wird in ein passendes mehrgeschossiges Gebäude der Umgebung eingesetzt, auch wenn die Adresse auf der Straße liegt.
   - Mehrstöckige Wohnungen kommen in ein Gebäude, in das sie von oben gesehen hineinpassen und das genug Geschosse hat.
-  - Die Fenster zeigen nach außen, die Wohnungstür zeigt ins Gebäude.
-  - Das Haus wird darunter und darüber weitergebaut; sichtbar ist nur die Wohnung.
+  - Wie eine echte Wohnung liegt sie mit einer Außenwand bündig an der Fassade: Die Fenster zeigen nach außen, die Wohnungstür zeigt ins Gebäude. Die Fassade läuft über die Außenwand der Wohnung weiter, nur ihre echten Fenster bleiben frei.
+  - Das Haus steht darunter und darüber. Von der Seite sieht man das ganze Gebäude. Sobald man von oben hineinschaut, verschwinden die Stockwerke darüber und die Wohnung ist aufgeschnitten.
   - Die Begehung beginnt im Hausflur vor der Wohnungstür.
   - Das Stockwerk lässt sich unter „Stockwerk im Gebäude“ ändern.
 - **Haus:** Ein vergleichbares Haus in der Straße wird durch das geplante Haus ersetzt. Das Grundstück reicht, soweit Platz ist, bis zu Nachbarn und Straße.
