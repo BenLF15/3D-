@@ -79,6 +79,10 @@ export function latLonToEn(lat: number, lon: number, site: { lat: number; lon: n
   return { east: (lon - site.lon) * mPerDegLon(site.lat), north: (lat - site.lat) * M_PER_DEG_LAT };
 }
 
+export function enToLatLon(en: { east: number; north: number }, site: { lat: number; lon: number }) {
+  return { lat: site.lat + en.north / M_PER_DEG_LAT, lon: site.lon + en.east / mPerDegLon(site.lat) };
+}
+
 // ---------------------------------------------------------------- sun
 
 /** Sun azimuth (degrees clockwise from north) and elevation (degrees) for a moment and place. */
@@ -99,68 +103,6 @@ export function sunPosition(date: Date, lat: number, lon: number): { azimuth: nu
   const el = Math.asin(Math.sin(phi) * Math.sin(dec) + Math.cos(phi) * Math.cos(dec) * Math.cos(ha));
   const az = Math.atan2(-Math.sin(ha), Math.tan(dec) * Math.cos(phi) - Math.sin(phi) * Math.cos(ha));
   return { azimuth: ((az / rad) % 360 + 360) % 360, elevation: el / rad };
-}
-
-// ---------------------------------------------------------------- map tiles
-
-export type GroundKind = 'map' | 'satellite';
-export const TILE_ATTRIBUTION: Record<GroundKind, string> = {
-  map: '© OpenStreetMap-Mitwirkende',
-  satellite: 'Luftbild © Esri, Maxar, Earthstar Geographics',
-};
-
-function tileUrl(kind: GroundKind, z: number, x: number, y: number) {
-  return kind === 'map'
-    ? `https://tile.openstreetmap.org/${z}/${x}/${y}.png`
-    : `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
-}
-
-export interface GroundImage {
-  canvas: HTMLCanvasElement;
-  /** Meters per pixel of the mosaic. */
-  mpp: number;
-  /** Pixel position of the site in the mosaic. */
-  cx: number;
-  cy: number;
-  loaded: number;
-}
-
-/** Stitches (2r+1)² tiles around the site into one canvas. Missing tiles stay blank. */
-export async function loadGround(site: { lat: number; lon: number }, kind: GroundKind, z = 18, r = 2): Promise<GroundImage> {
-  const n = 2 ** z;
-  const xf = ((site.lon + 180) / 360) * n;
-  const latR = (site.lat * Math.PI) / 180;
-  const yf = ((1 - Math.log(Math.tan(latR) + 1 / Math.cos(latR)) / Math.PI) / 2) * n;
-  const tx = Math.floor(xf);
-  const ty = Math.floor(yf);
-  const size = 256;
-  const span = 2 * r + 1;
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = span * size;
-  const g = canvas.getContext('2d')!;
-  g.fillStyle = kind === 'map' ? '#ece6dc' : '#6f7a5e';
-  g.fillRect(0, 0, canvas.width, canvas.height);
-  let loaded = 0;
-  const jobs: Promise<void>[] = [];
-  for (let dy = -r; dy <= r; dy++)
-    for (let dx = -r; dx <= r; dx++) {
-      jobs.push(
-        new Promise<void>((res) => {
-          const img = new Image();
-          img.crossOrigin = 'anonymous';
-          img.onload = () => {
-            g.drawImage(img, (dx + r) * size, (dy + r) * size, size, size);
-            loaded++;
-            res();
-          };
-          img.onerror = () => res();
-          img.src = tileUrl(kind, z, tx + dx, ty + dy);
-        }),
-      );
-    }
-  await Promise.all(jobs);
-  const mpp = (156543.03392 * Math.cos(latR)) / n;
-  return { canvas, mpp, cx: (xf - tx + r) * size, cy: (yf - ty + r) * size, loaded };
 }
 
 // ---------------------------------------------------------------- surroundings (OpenStreetMap)
@@ -265,39 +207,136 @@ export function parseSurroundings(json: { elements?: OsmEl[] }, site: { lat: num
   return out;
 }
 
-const SUR_CACHE = 'hs3d.surroundings.v2.';
+const SUR_CACHE = 'hs3d.surroundings.v3.';
+const RADIUS = 260;
 
-/** Buildings, streets, green areas and trees around the site from OpenStreetMap (cached per location). */
-export async function loadSurroundings(site: { lat: number; lon: number }, radius = 220): Promise<Surroundings> {
-  const key = `${SUR_CACHE}${site.lat.toFixed(5)},${site.lon.toFixed(5)},${radius}`;
+/** Public Overpass servers; they are often busy, so several are tried. */
+const OVERPASS = [
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
+];
+
+interface CacheEntry {
+  lat: number;
+  lon: number;
+  data: Surroundings;
+}
+
+const memCache: CacheEntry[] = [];
+
+function shift(d: Surroundings, de: number, dn: number): Surroundings {
+  if (!de && !dn) return d;
+  const m = (p: EN) => ({ east: p.east - de, north: p.north - dn });
+  return {
+    buildings: d.buildings.map((b) => ({ ...b, en: b.en.map(m) })),
+    roads: d.roads.map((r) => ({ ...r, en: r.en.map(m) })),
+    areas: d.areas.map((a) => ({ ...a, en: a.en.map(m) })),
+    trees: d.trees.map(m),
+  };
+}
+
+/** A cached area that also covers this site (data are re-centred on it). */
+function fromCache(site: { lat: number; lon: number }): Surroundings | null {
+  const entries = [...memCache];
   try {
-    const c = localStorage.getItem(key);
-    if (c) return JSON.parse(c);
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k?.startsWith(SUR_CACHE)) entries.push(JSON.parse(localStorage.getItem(k)!));
+    }
   } catch {
     /* ignore */
   }
-  const a = `(around:${radius},${site.lat},${site.lon})`;
-  const q = `[out:json][timeout:30];(way["building"]${a};way["highway"]${a};way["landuse"]${a};way["leisure"]${a};way["natural"]${a};way["amenity"="parking"]${a};way["place"="square"]${a};node["natural"="tree"]${a};);out geom tags;`;
-  const r = await fetch('https://overpass-api.de/api/interpreter', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: `data=${encodeURIComponent(q)}`,
-  });
-  if (!r.ok) throw new Error(`Umgebungsdaten nicht verfügbar (${r.status}).`);
-  const out = parseSurroundings(await r.json(), site);
+  for (const e of entries) {
+    const o = latLonToEn(site.lat, site.lon, e);
+    if (Math.hypot(o.east, o.north) < 60) return shift(e.data, o.east, o.north);
+  }
+  return null;
+}
+
+function remember(site: { lat: number; lon: number }, data: Surroundings) {
+  const e: CacheEntry = { lat: site.lat, lon: site.lon, data };
+  memCache.unshift(e);
+  memCache.length = Math.min(memCache.length, 4);
   try {
     // Keep only the most recent locations so the cache never crowds out the projects.
     const old: string[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (k?.startsWith('hs3d.surroundings.') && k !== key) old.push(k);
+      if (k?.startsWith('hs3d.surroundings.')) old.push(k);
     }
-    old.slice(0, Math.max(0, old.length - 3)).forEach((k) => localStorage.removeItem(k));
-    localStorage.setItem(key, JSON.stringify(out));
+    old.slice(0, Math.max(0, old.length - 2)).forEach((k) => localStorage.removeItem(k));
+    localStorage.setItem(`${SUR_CACHE}${Date.now()}`, JSON.stringify(e));
   } catch {
-    /* storage full: skip cache */
+    /* storage full: memory cache only */
   }
-  return out;
+}
+
+async function askOverpass(url: string, query: string, signal: AbortSignal) {
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `data=${encodeURIComponent(query)}`, signal });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const j = await r.json();
+  if (!Array.isArray(j?.elements)) throw new Error('invalid');
+  if (typeof j.remark === 'string' && /error|timed out/i.test(j.remark) && !j.elements.length) throw new Error(j.remark);
+  return j;
+}
+
+/**
+ * Buildings, streets, green areas and trees around the site from OpenStreetMap.
+ * Several servers are asked one after another (staggered); the first answer wins.
+ */
+export async function loadSurroundings(site: { lat: number; lon: number }): Promise<Surroundings> {
+  const cached = fromCache(site);
+  if (cached) return cached;
+  // Several parts of the app may ask at the same time (3D view and the automatic alignment).
+  for (const f of inFlight) {
+    const o = latLonToEn(site.lat, site.lon, f);
+    if (Math.hypot(o.east, o.north) < 60) return shift(await f.promise, o.east, o.north);
+  }
+  const entry = { lat: site.lat, lon: site.lon, promise: fetchSurroundings(site) };
+  inFlight.push(entry);
+  try {
+    return await entry.promise;
+  } finally {
+    inFlight.splice(inFlight.indexOf(entry), 1);
+  }
+}
+
+const inFlight: { lat: number; lon: number; promise: Promise<Surroundings> }[] = [];
+
+async function fetchSurroundings(site: { lat: number; lon: number }): Promise<Surroundings> {
+  const a = `(around:${RADIUS},${site.lat.toFixed(6)},${site.lon.toFixed(6)})`;
+  const q = `[out:json][timeout:25];(way["building"]${a};way["highway"]${a};way["landuse"]${a};way["leisure"]${a};way["natural"]${a};way["amenity"="parking"]${a};way["place"="square"]${a};node["natural"="tree"]${a};);out geom tags;`;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 60_000);
+  try {
+    const json = await new Promise<{ elements: unknown[] }>((resolve, reject) => {
+      let failed = 0;
+      let started = 0;
+      const start = () => {
+        if (started >= OVERPASS.length || ctl.signal.aborted) return;
+        const url = OVERPASS[started++];
+        askOverpass(url, q, ctl.signal).then(resolve, () => {
+          if (++failed === OVERPASS.length) reject(new Error('Umgebungsdaten nicht verfügbar.'));
+          else start(); // this one failed: ask the next one right away
+        });
+      };
+      start();
+      // Slow server: ask the next one in parallel after a while.
+      const stagger = setInterval(() => (started < OVERPASS.length ? start() : clearInterval(stagger)), 7000);
+      ctl.signal.addEventListener('abort', () => {
+        clearInterval(stagger);
+        reject(new Error('Zeitüberschreitung beim Laden der Umgebung.'));
+      });
+    });
+    const out = parseSurroundings(json as { elements?: OsmEl[] }, site);
+    if (out.buildings.length || out.roads.length || out.areas.length) remember(site, out);
+    return out;
+  } finally {
+    clearTimeout(timer);
+    ctl.abort(); // cancel the requests still running
+  }
 }
 
 /** Day of the year (1–366) → date in the given year at a local clock time (hours, may be fractional). */

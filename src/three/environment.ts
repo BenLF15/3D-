@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { enToPlan, loadGround, loadSurroundings, planDir, planToEn, sunPosition, type GroundKind, type Surroundings } from '../geo/geo';
+import { enToPlan, loadSurroundings, planDir, sunPosition, type Surroundings } from '../geo/geo';
 import { centroid, pointInPolygon } from '../model/geometry';
 import type { Site, Vec2 } from '../model/types';
 
@@ -108,18 +108,25 @@ function groundTexture(kind: 'asphalt' | 'paving' | 'grass' | 'water' | 'wood' |
   );
 }
 
-/** Map ground, OSM surroundings, the plot frame and a physically based sky around the building. */
+export type SurroundingsStatus = 'off' | 'loading' | 'ready' | 'empty' | 'error';
+
+/** OSM surroundings, the plot frame and a physically based sky around the building. */
 export class SiteEnvironment {
   readonly sky = new Sky();
-  ground: THREE.Mesh | null = null;
   readonly surroundings = new THREE.Group();
   readonly plot = new THREE.Group();
-  private groundKey = '';
   private surKey = '';
+  status: SurroundingsStatus = 'off';
+  /** Arguments of the last update, for retry(). */
+  private last: Parameters<SiteEnvironment['update']> | null = null;
   private plotKey = '';
   private mats = new Map<string, THREE.Material>();
 
-  constructor(private scene: THREE.Scene, private onChange: () => void) {
+  constructor(
+    private scene: THREE.Scene,
+    private onChange: () => void,
+    private onStatus: (s: SurroundingsStatus) => void = () => {},
+  ) {
     this.sky.scale.setScalar(1000);
     this.sky.renderOrder = -100; // drawn first; flat ground layers paint over it
     const u = this.sky.material.uniforms;
@@ -145,75 +152,46 @@ export class SiteEnvironment {
    * coordinates; `house` lists room outlines so the building's own OSM outline is skipped.
    */
   async update(site: Site | undefined, origin: Vec2, house: Vec2[][], plot: Plot) {
+    this.last = [site, origin, house, plot];
     this.sky.visible = true;
     this.buildPlot(plot);
 
-    const imageGround = site && (site.ground === 'map' || site.ground === 'satellite');
-    const gKey = imageGround ? `${site.lat},${site.lon},${site.north},${site.ground},${origin.x},${origin.y}` : '';
-    if (gKey !== this.groundKey) {
-      this.groundKey = gKey;
-      this.disposeGround();
-      if (imageGround) {
-        try {
-          const img = await loadGround(site, site.ground as GroundKind);
-          // Only use the result if nobody asked for a different ground meanwhile.
-          if (this.groundKey !== gKey) return;
-          this.disposeGround();
-          if (img.loaded > 0) this.buildGround(img, site, origin);
-        } catch {
-          // Offline: plain ground stays; allow a retry on the next update.
-          if (this.groundKey === gKey) this.groundKey = '';
-        }
-      }
-    }
-
-    const want3d = site && (site.neighbors || site.ground === '3d');
-    const sKey = want3d ? `${site.lat},${site.lon},${site.north},${site.ground},${site.neighbors},${origin.x},${origin.y},${house.length},${plot.minX},${plot.maxX},${plot.minY},${plot.maxY}` : '';
+    const want = !!site && site.ground !== 'none';
+    const sKey = want ? `${site.lat},${site.lon},${site.north},${site.neighbors},${origin.x},${origin.y},${house.length},${plot.minX},${plot.maxX},${plot.minY},${plot.maxY}` : '';
     if (sKey !== this.surKey) {
       this.surKey = sKey;
       this.clear(this.surroundings);
-      if (want3d) {
+      if (want) {
+        this.setStatus('loading');
         try {
           const data = await loadSurroundings(site);
           // A newer location/orientation was requested meanwhile: drop this result.
           if (this.surKey !== sKey) return;
           this.clear(this.surroundings);
           this.buildSurroundings(data, site, origin, house, plot);
+          this.setStatus(data.buildings.length || data.roads.length || data.areas.length ? 'ready' : 'empty');
         } catch {
           // Service unavailable: allow a retry on the next update.
-          if (this.surKey === sKey) this.surKey = '';
+          if (this.surKey === sKey) {
+            this.surKey = '';
+            this.setStatus('error');
+          }
         }
-      }
+      } else this.setStatus('off');
     }
     this.onChange();
   }
 
-  // ---------------------------------------------------------------- image ground
+  /** Loads the surroundings again (after an error). */
+  retry() {
+    if (!this.last) return;
+    this.surKey = '';
+    void this.update(...this.last);
+  }
 
-  private buildGround(img: Awaited<ReturnType<typeof loadGround>>, site: Site, origin: Vec2) {
-    const tex = new THREE.CanvasTexture(img.canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 8;
-    const W = img.canvas.width;
-    const H = img.canvas.height;
-    // Keep the rotated square inside the mosaic.
-    const size = W * img.mpp * 0.68;
-    const geo = new THREE.PlaneGeometry(size, size, 1, 1);
-    geo.rotateX(-Math.PI / 2);
-    const pos = geo.attributes.position;
-    const uv = geo.attributes.uv;
-    for (let i = 0; i < pos.count; i++) {
-      const p = { x: origin.x + pos.getX(i), y: origin.y + pos.getZ(i) };
-      const en = planToEn(p, site, origin);
-      uv.setXY(i, (img.cx + en.east / img.mpp) / W, 1 - (img.cy - en.north / img.mpp) / H);
-    }
-    uv.needsUpdate = true;
-    const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: tex, roughness: 1, metalness: 0 }));
-    flatLayer(m, LAYER.image);
-    m.position.set(origin.x, -0.009, origin.y);
-    m.receiveShadow = true;
-    this.ground = m;
-    this.scene.add(m);
+  private setStatus(s: SurroundingsStatus) {
+    this.status = s;
+    this.onStatus(s);
   }
 
   // ---------------------------------------------------------------- plot
@@ -303,7 +281,7 @@ export class SiteEnvironment {
   private buildSurroundings(data: Surroundings, site: Site, origin: Vec2, house: Vec2[][], plot: Plot) {
     const toPlan = (p: { east: number; north: number }) => enToPlan(p.east, p.north, site, origin);
     const inPlot = (q: Vec2) => q.x > plot.minX && q.x < plot.maxX && q.y > plot.minY && q.y < plot.maxY;
-    const ground3d = site.ground === '3d';
+    const ground3d = true;
 
     if (ground3d) {
       // Areas first (lowest), then roads on top.
@@ -483,16 +461,6 @@ export class SiteEnvironment {
     return elevation;
   }
 
-  private disposeGround() {
-    if (!this.ground) return;
-    this.scene.remove(this.ground);
-    this.ground.geometry.dispose();
-    const m = this.ground.material as THREE.MeshStandardMaterial;
-    m.map?.dispose();
-    m.dispose();
-    this.ground = null;
-  }
-
   private clear(g: THREE.Group) {
     for (const c of [...g.children]) {
       (c as THREE.Mesh).geometry?.dispose();
@@ -501,7 +469,6 @@ export class SiteEnvironment {
   }
 
   dispose() {
-    this.disposeGround();
     this.clear(this.surroundings);
     this.clear(this.plot);
     this.scene.remove(this.sky, this.surroundings, this.plot);
@@ -561,7 +528,7 @@ function splitGroups(geo: THREE.BufferGeometry): THREE.BufferGeometry[] {
  * other in the distance (z-fighting). Instead they skip depth writes and are painted in a fixed
  * order before everything else – nothing in the scene lies below them.
  */
-export const LAYER = { base: -50, image: -40, area: -30, paved: -29, sidewalk: -28, road: -27, lawn: -20 } as const;
+export const LAYER = { base: -50, area: -30, paved: -29, sidewalk: -28, road: -27, lawn: -20 } as const;
 
 export function flatLayer(m: THREE.Mesh, order: number) {
   m.renderOrder = order;

@@ -159,8 +159,9 @@ const SITE_DEFAULTS = { label: '', north: 0, ground: '3d' as const, neighbors: t
 
 /** Locations set before the 3D surroundings existed only had map/aerial ground: switch them to 3D once. */
 function upgradeSite(s: Site): Site {
-  if ((s.v ?? 1) >= 2) return s;
-  return { ...s, ground: '3d', neighbors: true, v: 2 };
+  if ((s.v ?? 1) < 2) return { ...s, ground: '3d', neighbors: true, v: 2 };
+  // Map and aerial ground no longer exist.
+  return s.ground === '3d' || s.ground === 'none' ? s : { ...s, ground: '3d' };
 }
 
 function validSite(s: unknown): s is NonNullable<Project['site']> {
