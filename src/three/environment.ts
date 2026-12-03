@@ -21,7 +21,6 @@ export class SiteEnvironment {
     u.mieCoefficient.value = 0.004;
     u.mieDirectionalG.value = 0.8;
     u.cloudCoverage.value = 0.25;
-    this.sky.visible = false;
     scene.add(this.sky, this.neighbors);
   }
 
@@ -31,7 +30,8 @@ export class SiteEnvironment {
    */
   async update(site: Site | undefined, origin: Vec2, house: Vec2[][]) {
     const t = ++this.token;
-    this.sky.visible = !!site;
+    // The sky (and sun) are always shown; only ground and neighbours need a location.
+    this.sky.visible = true;
     const gKey = site && site.ground !== 'none' ? `${site.lat},${site.lon},${site.north},${site.ground},${origin.x},${origin.y}` : '';
     if (gKey !== this.groundKey) {
       this.groundKey = gKey;

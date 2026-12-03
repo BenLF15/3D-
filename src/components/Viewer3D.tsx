@@ -7,7 +7,8 @@ import { useEditor } from '../model/store';
 import type { Floor, Vec2 } from '../model/types';
 import { applyWallCut, buildModel, type BuiltModel } from '../three/buildModel';
 import { SiteEnvironment } from '../three/environment';
-import { TILE_ATTRIBUTION } from '../geo/geo';
+import { DEFAULT_SITE, TILE_ATTRIBUTION, dateFor, dayOfYear } from '../geo/geo';
+import { SunControl } from './SunControl';
 import { useTheme } from '../theme';
 import { Icon } from './Icon';
 import { Joystick, joystickInput } from './Joystick';
@@ -464,36 +465,26 @@ export function Viewer3D() {
 
   // ---------- surroundings: map ground, neighbours, sky and sun ----------
   const site = project.site;
-  const [sunMonth, setSunMonth] = useState(() => new Date().getMonth());
+  const [sunDay, setSunDay] = useState(() => dayOfYear(new Date()));
   const [sunHour, setSunHour] = useState(() => {
     const d = new Date();
-    return Math.round((d.getHours() + d.getMinutes() / 60) * 2) / 2;
+    return Math.round((d.getHours() + d.getMinutes() / 60) * 4) / 4;
   });
   const [sunOpen, setSunOpen] = useState(() => !matchMedia('(max-width: 860px)').matches);
-  const sunRef = useRef({ month: sunMonth, hour: sunHour });
-  sunRef.current = { month: sunMonth, hour: sunHour };
+  const sunRef = useRef({ day: sunDay, hour: sunHour });
+  sunRef.current = { day: sunDay, hour: sunHour };
+  const sunSite = site ?? DEFAULT_SITE;
 
   function applyLighting() {
     const ctx = ctxRef.current;
     if (!ctx?.model) return;
     const model = ctx.model;
     const P = projectRef.current;
-    const s = P.site;
+    // Without a location the sun is computed for the centre of Germany.
+    const s = P.site ?? DEFAULT_SITE;
     const r = model.radius;
-    if (!s) {
-      const bg = new THREE.Color(cssVar('--bg', '#fbf9f6'));
-      ctx.scene.background = bg;
-      ctx.scene.fog = null;
-      (ctx.ground.material as THREE.MeshStandardMaterial).color = bg.clone().multiplyScalar(dark ? 1.25 : 0.94);
-      ctx.scene.environmentIntensity = dark ? 0.55 : 0.75;
-      ctx.sun.intensity = 2.0;
-      ctx.hemi.intensity = 0.55;
-      ctx.renderer.toneMappingExposure = 1.05;
-      ctx.sun.position.set(model.center.x + r * 0.6, r * 1.4 + 6, model.center.z + r * 0.9);
-      ctx.sun.target.position.copy(model.center);
-    } else {
-      const now = new Date();
-      const d = new Date(now.getFullYear(), sunRef.current.month, 15, Math.floor(sunRef.current.hour), (sunRef.current.hour % 1) * 60);
+    {
+      const d = dateFor(new Date().getFullYear(), Math.round(sunRef.current.day), sunRef.current.hour);
       const el = ctx.env.applySun(d, s, ctx.sun, model.center, r * 1.6 + 12);
       const day = Math.max(0, Math.min(1, (el + 3) / 15));
       ctx.scene.background = null;
@@ -516,7 +507,7 @@ export function Viewer3D() {
     const b = floorBounds(f0);
     const origin = b ? { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 } : { x: 0, y: 0 };
     void ctx.env.update(site, origin, f0.rooms.map((r) => r.points));
-  }, [site, sunMonth, sunHour, project.floors, dark]);
+  }, [site, sunDay, sunHour, project.floors, dark]);
 
   // ---------- selection outline ----------
   useEffect(() => {
@@ -666,39 +657,20 @@ export function Viewer3D() {
           <div className={`attribution ${walking ? 'top' : ''}`}>
             {[site.ground !== 'none' ? TILE_ATTRIBUTION[site.ground] : null, site.neighbors ? 'Gebäude © OpenStreetMap' : null].filter(Boolean).join(' · ')}
           </div>
-          {!walking && !sunOpen && (
-            <button className="stage-float chip sun-chip" onClick={() => setSunOpen(true)} aria-label="Sonnenstand einstellen">
-              <Icon name="sun" size={15} /> {String(Math.floor(sunHour)).padStart(2, '0')}:{sunHour % 1 ? '30' : '00'}
-            </button>
-          )}
-          {!walking && sunOpen && (
-            <div className="sun-panel" aria-label="Sonnenstand">
-              <div className="row">
-                <span>
-                  <Icon name="sun" size={14} /> Sonne
-                </span>
-                <b className="mono">
-                  {String(Math.floor(sunHour)).padStart(2, '0')}:{sunHour % 1 ? '30' : '00'}
-                </b>
-                <button className="btn ghost icon sm" onClick={() => setSunOpen(false)} aria-label="Sonnenstand einklappen">
-                  <Icon name="close" size={14} />
-                </button>
-              </div>
-              <input type="range" min={0} max={23.5} step={0.5} value={sunHour} onChange={(e) => setSunHour(parseFloat(e.target.value))} aria-label="Uhrzeit" />
-              <div className="row">
-                <span className="muted">Monat</span>
-                <select className="text-input" style={{ height: 30, width: 'auto', padding: '0 6px' }} value={sunMonth} onChange={(e) => setSunMonth(parseInt(e.target.value, 10))} aria-label="Monat">
-                  {['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'].map((m, i) => (
-                    <option key={m} value={i}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-          )}
         </>
       )}
+      <SunControl
+        day={sunDay}
+        hour={sunHour}
+        onDay={setSunDay}
+        onHour={setSunHour}
+        lat={sunSite.lat}
+        lon={sunSite.lon}
+        approximate={!site}
+        open={sunOpen}
+        onOpen={setSunOpen}
+        compact={walking}
+      />
       {!walking && (
         <>
           <div className="stage-float float-bottom" role="toolbar" aria-label="Kamera">

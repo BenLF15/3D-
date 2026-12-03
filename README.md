@@ -61,7 +61,9 @@ In den Projekteinstellungen unter „Standort & Umgebung“ lässt sich eine Adr
 
 - der echte Boden als **Luftbild** (Esri World Imagery) oder **Karte** (OpenStreetMap),
 - **Nachbarhäuser** als 3D-Blöcke aus OpenStreetMap, mit Höhen aus Geschosszahl oder Höhenangabe,
-- ein **Himmel** mit **Sonnenstand** für Ort, Monat und Uhrzeit, samt passendem Schattenwurf (Regler „Sonne“).
+- ein **Himmel** mit **Sonnenstand** und passendem Schattenwurf.
+
+**Zeitregler:** In 3D und in der Begehung lassen sich Tageszeit und Jahreszeit mit zwei Reglern verschieben, auch ohne gesetzten Standort (dann gilt die Mitte Deutschlands). Angezeigt werden Sonnenaufgang, Sonnenuntergang, Sonnenhöhe und Himmelsrichtung. Es gibt Schnellwahlen (Morgen, Mittag, Abend, Nacht; Frühling, Sommer, Herbst, Winter) und Zeitraffer für einen ganzen Tag oder ein ganzes Jahr.
 
 Links öffnen den Standort in Google Maps, Google Earth und OpenStreetMap. Google Maps lässt sich nicht kostenlos direkt einbinden, deshalb nutzt die App freie Kartendienste. Die Quellen stehen in der 3D-Ansicht. Im Plan zeigt ein Nordpfeil die Himmelsrichtung.
 

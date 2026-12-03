@@ -1494,3 +1494,119 @@ a.btn {
     top: 118px;
   }
 }
+
+/* ---------- Time of day / season control ---------- */
+.sun-panel {
+  width: 280px;
+  gap: 10px;
+}
+.sun-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.slider-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.sun-panel .row.small {
+  font-size: 12px;
+}
+.sun-panel .chips-wrap .chip {
+  min-height: 28px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+.sun-panel .tiny {
+  font-size: 11px;
+  margin: 0;
+}
+.time-range,
+.season-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 14px;
+  border-radius: 999px;
+  margin: 4px 0 0;
+  cursor: pointer;
+  touch-action: none;
+}
+.season-range {
+  background: linear-gradient(90deg, #9fb7c9 0%, #b9d39a 22%, #f1c86b 45%, #e3a15f 68%, #c7b39b 82%, #9fb7c9 100%);
+}
+.time-range::-webkit-slider-thumb,
+.season-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 3px solid var(--accent);
+  box-shadow: 0 2px 6px rgb(0 0 0 / 25%);
+}
+.time-range::-moz-range-thumb,
+.season-range::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 3px solid var(--accent);
+}
+.ticks {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--ink-3);
+  padding: 0 4px;
+}
+.sun-panel.walk,
+.sun-chip.walk {
+  top: 60px;
+}
+@media (max-width: 860px) {
+  .sun-panel {
+    top: 118px;
+    left: 12px;
+    right: 12px;
+    width: auto;
+    max-height: calc(100% - 200px);
+    overflow-y: auto;
+  }
+  .sun-panel.walk,
+  .sun-chip.walk {
+    top: 118px;
+  }
+}
+@media (max-width: 860px) {
+  .sun-panel {
+    top: auto;
+    bottom: calc(84px + var(--safe-b));
+    gap: 6px;
+    padding: 8px 12px;
+    max-height: 48%;
+  }
+  .sun-panel .chips-wrap {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .sun-panel .chips-wrap .chip {
+    flex: none;
+  }
+  .sun-panel .tiny,
+  .sun-panel .row.small.muted {
+    display: none;
+  }
+  .sun-panel .slider-block {
+    padding-top: 4px;
+    gap: 4px;
+  }
+  .sun-panel.walk {
+    top: 118px;
+    bottom: auto;
+  }
+}

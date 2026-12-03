@@ -42,3 +42,13 @@ describe('plan orientation', () => {
     expect(en.east).toBeCloseTo(102.8, 0);
   });
 });
+
+describe('sunTimes', () => {
+  it('gives long days in June and short days in December in Berlin', async () => {
+    const { sunTimes } = await import('../geo');
+    const june = sunTimes(2026, 172, 52.52, 13.4);
+    const dec = sunTimes(2026, 355, 52.52, 13.4);
+    expect(june.set! - june.rise!).toBeGreaterThan(16);
+    expect(dec.set! - dec.rise!).toBeLessThan(8);
+  });
+});

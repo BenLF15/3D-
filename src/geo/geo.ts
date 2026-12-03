@@ -207,3 +207,35 @@ export async function loadNeighbors(site: { lat: number; lon: number }, radius =
   }
   return out;
 }
+
+/** Day of the year (1–366) → date in the given year at a local clock time (hours, may be fractional). */
+export function dateFor(year: number, dayOfYear: number, hour: number): Date {
+  const d = new Date(year, 0, 1, 0, 0, 0, 0);
+  d.setDate(dayOfYear);
+  d.setHours(Math.floor(hour), Math.round((hour % 1) * 60), 0, 0);
+  return d;
+}
+
+export function dayOfYear(d: Date): number {
+  const start = new Date(d.getFullYear(), 0, 1);
+  return Math.floor((d.getTime() - start.getTime()) / 86400000) + 1;
+}
+
+/** Local sunrise and sunset (fractional hours) for a day, or null during polar day/night. */
+export function sunTimes(year: number, day: number, lat: number, lon: number): { rise: number | null; set: number | null } {
+  let rise: number | null = null;
+  let set: number | null = null;
+  let prev = sunPosition(dateFor(year, day, 0), lat, lon).elevation;
+  for (let m = 5; m <= 24 * 60; m += 5) {
+    const h = m / 60;
+    const el = sunPosition(dateFor(year, day, h), lat, lon).elevation;
+    // −0.833° accounts for refraction and the sun's radius.
+    if (prev < -0.833 && el >= -0.833 && rise === null) rise = h;
+    if (prev >= -0.833 && el < -0.833) set = h;
+    prev = el;
+  }
+  return { rise, set };
+}
+
+/** Used for sun and sky when a project has no location yet (centre of Germany). */
+export const DEFAULT_SITE = { lat: 51.16, lon: 10.45, label: 'Deutschland (Standard)', north: 0, ground: 'none' as const, neighbors: false };
