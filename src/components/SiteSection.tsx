@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { alignSite } from '../geo/align';
-import { currentPosition, googleEarthUrl, googleMapsUrl, osmUrl, reverseGeocode, searchAddress, type GeoResult } from '../geo/geo';
+import { currentPosition, googleEarthUrl, googleMapsUrl, osmUrl, reverseGeocode } from '../geo/geo';
+import { searchAddressSmart, suggestAddress, type SearchHit } from '../geo/search';
 import { useEditor } from '../model/store';
 import type { Project, Site } from '../model/types';
 import { Icon } from './Icon';
@@ -12,7 +13,31 @@ export function SiteSection({ project }: { project: Project }) {
   const { apply, showToast } = useEditor.getState();
   const site = project.site;
   const [q, setQ] = useState('');
-  const [results, setResults] = useState<GeoResult[] | null>(null);
+  const [results, setResults] = useState<SearchHit[] | null>(null);
+  const [hint, setHint] = useState<{ corrected: string | null; approximate: boolean } | null>(null);
+  const [suggest, setSuggest] = useState<SearchHit[]>([]);
+  const typed = useRef(false);
+  const bias = site ? { lat: site.lat, lon: site.lon } : null;
+
+  // Suggestions while typing (debounced; older requests are cancelled).
+  useEffect(() => {
+    const text = q.trim();
+    if (!typed.current || text.length < 3) {
+      setSuggest([]);
+      return;
+    }
+    const ctl = new AbortController();
+    const t = setTimeout(() => {
+      suggestAddress(text, bias, ctl.signal)
+        .then((r) => setSuggest(r))
+        .catch(() => {});
+    }, 300);
+    return () => {
+      clearTimeout(t);
+      ctl.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [align, setAlign] = useState<AlignState>(null);
@@ -54,12 +79,17 @@ export function SiteSection({ project }: { project: Project }) {
 
   const search = async () => {
     if (!q.trim()) return;
+    typed.current = false;
+    setSuggest([]);
     setBusy(true);
     setErr(null);
+    setHint(null);
+    setResults(null);
     try {
-      const r = await searchAddress(q.trim());
-      setResults(r);
-      if (!r.length) setErr('Keine Adresse gefunden.');
+      const r = await searchAddressSmart(q.trim(), bias);
+      setResults(r.hits);
+      setHint({ corrected: r.corrected, approximate: r.approximate });
+      if (!r.hits.length) setErr('Keine Adresse gefunden. Prüfe Straße und Ort oder gib nur den Ort ein.');
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
@@ -106,28 +136,71 @@ export function SiteSection({ project }: { project: Project }) {
           e.preventDefault();
           void search();
         }}>
-        <input className="text-input" style={{ flex: '1 1 180px', width: 'auto' }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Straße Hausnummer, Ort" aria-label="Adresse suchen" />
+        <div className="geo-input">
+          <input
+            className="text-input"
+            value={q}
+            onChange={(e) => {
+              typed.current = true;
+              setQ(e.target.value);
+            }}
+            onKeyDown={(e) => e.key === 'Escape' && setSuggest([])}
+            placeholder="Straße Hausnummer, Ort"
+            aria-label="Adresse suchen"
+            autoComplete="off"
+            enterKeyHint="search"
+          />
+          {suggest.length > 0 && (
+            <div className="geo-suggest" role="listbox" aria-label="Vorschläge">
+              {suggest.map((r) => (
+                <button
+                  type="button"
+                  key={`${r.lat},${r.lon},${r.title}`}
+                  role="option"
+                  aria-selected={false}
+                  onClick={() => {
+                    setSuggest([]);
+                    setResults(null);
+                    setHint(null);
+                    setQ('');
+                    typed.current = false;
+                    choose(r.lat, r.lon, r.label);
+                  }}>
+                  <b>{r.title}</b>
+                  {r.detail && <small>{r.detail}</small>}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
         <button className="btn sm primary" type="submit" disabled={busy || !q.trim()}>
-          <Icon name="search" size={15} /> Suchen
+          <Icon name="search" size={15} /> {busy ? 'Suche …' : 'Suchen'}
         </button>
         <button className="btn sm" type="button" onClick={useGps} disabled={busy}>
           <Icon name="pin" size={15} /> Mein Standort
         </button>
       </form>
       {err && <p className="ai-error">{err}</p>}
+      {hint && results && results.length > 0 && (hint.corrected || hint.approximate) && (
+        <p className="muted" style={{ fontSize: 12.5, margin: '4px 0' }}>
+          {hint.approximate ? 'Genau diese Adresse gibt es nicht – ähnliche Treffer:' : <>Meintest du: <b>{hint.corrected}</b>?</>}
+        </p>
+      )}
       {results && results.length > 0 && (
         <div className="geo-results" role="listbox" aria-label="Suchergebnisse">
           {results.map((r) => (
             <button
-              key={`${r.lat},${r.lon}`}
+              key={`${r.lat},${r.lon},${r.title}`}
               role="option"
               aria-selected={false}
               onClick={() => {
                 setResults(null);
+                setHint(null);
                 setQ('');
                 choose(r.lat, r.lon, r.label);
               }}>
-              {r.label}
+              <b>{r.title}</b>
+              {r.detail && <small>{r.detail}</small>}
             </button>
           ))}
         </div>

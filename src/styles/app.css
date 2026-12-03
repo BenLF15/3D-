@@ -1629,3 +1629,56 @@ a.btn {
   text-decoration: underline;
   cursor: pointer;
 }
+
+.geo-input {
+  position: relative;
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.geo-input .text-input {
+  width: 100%;
+}
+.geo-suggest {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  max-height: 300px;
+  overflow-y: auto;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+}
+.geo-suggest button,
+.geo-results button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  text-align: left;
+}
+.geo-suggest button {
+  padding: 9px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+.geo-suggest button:last-child {
+  border-bottom: 0;
+}
+.geo-suggest button:hover,
+.geo-suggest button:focus-visible {
+  background: var(--surface-2);
+}
+.geo-suggest small,
+.geo-results small {
+  color: var(--ink-2);
+  font-size: 12px;
+}
