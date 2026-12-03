@@ -27,7 +27,7 @@ interface Edge {
   windows: [number, number][];
 }
 
-type Spot = 'wall-center' | 'wall-corner' | 'wall-window' | 'wall-free' | 'opposite' | 'center' | 'front-of';
+type Spot = 'wall-center' | 'wall-corner' | 'wall-window' | 'wall-free' | 'opposite' | 'center' | 'front-of' | 'beside';
 
 export interface Want {
   type: FurnitureType;
@@ -46,8 +46,11 @@ export function recipe(kind: RoomKind, area: number): Want[] {
         { type: 'sofa', spot: 'wall-center' },
         { type: 'tv', spot: 'opposite', ref: 'sofa' },
         { type: 'rug', spot: 'front-of', ref: 'sofa' },
+        { type: 'coffeeTable', spot: 'front-of', ref: 'sofa' },
+        { type: 'sideTable', spot: 'beside', ref: 'sofa' },
         { type: 'armchair', spot: 'wall-corner' },
-        { type: 'shelf', spot: 'wall-free' },
+        { type: 'sideboard', spot: 'wall-free' },
+        { type: 'bookcase', spot: 'wall-free' },
         ...(area > 26 ? ([{ type: 'table', spot: 'center', w: 1.4, d: 0.8 }] as Want[]) : []),
         { type: 'plant', spot: 'wall-corner' },
         { type: 'lamp', spot: 'wall-corner' },
@@ -55,13 +58,17 @@ export function recipe(kind: RoomKind, area: number): Want[] {
     case 'schlafen':
       return [
         { type: 'bed', spot: 'wall-center' },
+        { type: 'nightstand', spot: 'beside', ref: 'bed' },
+        { type: 'nightstand', spot: 'beside', ref: 'bed' },
         { type: 'wardrobe', spot: 'wall-free' },
+        ...(area > 13 ? ([{ type: 'dresser', spot: 'wall-free' }] as Want[]) : []),
         ...(area > 15 ? ([{ type: 'desk', spot: 'wall-window', w: 1.2, d: 0.6 }] as Want[]) : []),
         { type: 'plant', spot: 'wall-corner' },
       ];
     case 'kind':
       return [
         { type: 'bedSingle', spot: 'wall-corner' },
+        { type: 'nightstand', spot: 'beside', ref: 'bedSingle' },
         { type: 'desk', spot: 'wall-window', w: 1.2, d: 0.6 },
         { type: 'chair', spot: 'front-of', ref: 'desk' },
         { type: 'wardrobe', spot: 'wall-free', w: 1.2 },
@@ -72,8 +79,9 @@ export function recipe(kind: RoomKind, area: number): Want[] {
     case 'sonstig':
       return [
         { type: 'desk', spot: 'wall-window' },
-        { type: 'chair', spot: 'front-of', ref: 'desk' },
-        { type: 'shelf', spot: 'wall-free' },
+        { type: 'officeChair', spot: 'front-of', ref: 'desk' },
+        { type: 'filingCabinet', spot: 'beside', ref: 'desk' },
+        { type: 'bookcase', spot: 'wall-free' },
         { type: 'shelf', spot: 'wall-free' },
         { type: 'armchair', spot: 'wall-corner' },
         { type: 'plant', spot: 'wall-corner' },
@@ -82,6 +90,7 @@ export function recipe(kind: RoomKind, area: number): Want[] {
       return [
         { type: 'kitchen', spot: 'wall-free' },
         { type: 'fridge', spot: 'wall-corner' },
+        { type: 'tallCabinet', spot: 'beside', ref: 'fridge' },
         ...(area > 8 ? ([{ type: 'table', spot: 'center', w: 1.2, d: 0.8 }] as Want[]) : []),
       ];
     case 'essen':
@@ -90,7 +99,9 @@ export function recipe(kind: RoomKind, area: number): Want[] {
       return [
         area >= 5 ? { type: 'bathtub', spot: 'wall-corner' } : { type: 'shower', spot: 'wall-corner' },
         { type: 'toilet', spot: 'wall-free' },
-        { type: 'sink', spot: 'wall-free' },
+        area >= 8 ? { type: 'doubleSink', spot: 'wall-free' } : { type: 'sink', spot: 'wall-free' },
+        { type: 'towelRadiator', spot: 'wall-free' },
+        ...(area >= 7 ? ([{ type: 'washer', spot: 'wall-corner' }] as Want[]) : []),
         ...(area >= 8 ? ([{ type: 'shower', spot: 'wall-corner' }] as Want[]) : []),
       ];
     case 'wc':
@@ -101,10 +112,16 @@ export function recipe(kind: RoomKind, area: number): Want[] {
     case 'flur':
       return [
         { type: 'wardrobe', spot: 'wall-free', w: 1.2, d: 0.4 },
+        { type: 'mirror', spot: 'wall-free' },
         { type: 'plant', spot: 'wall-corner' },
       ];
-    case 'abstell':
     case 'hwr':
+      return [
+        { type: 'washer', spot: 'wall-corner' },
+        { type: 'dryer', spot: 'beside', ref: 'washer' },
+        { type: 'shelf', spot: 'wall-free' },
+      ];
+    case 'abstell':
       return [
         { type: 'shelf', spot: 'wall-free' },
         { type: 'shelf', spot: 'wall-free' },
@@ -182,7 +199,7 @@ export function furnishRoomLocal(floor: Floor, room: Room, opts: FurnishOptions 
     }
   }
 
-  const placed: { f: Furniture; box: Box; edge?: Edge }[] = [];
+  const placed: { f: Furniture; box: Box; edge?: Edge; t?: number }[] = [];
   if (opts.keepExisting !== false) {
     for (const f of floor.furniture) if (inside({ x: f.x, y: f.y })) placed.push({ f, box: boxOf(f.x, f.y, f.w, f.d, f.rotation) });
   }
@@ -213,10 +230,11 @@ export function furnishRoomLocal(floor: Floor, room: Room, opts: FurnishOptions 
     return true;
   };
 
-  const add = (type: FurnitureType, x: number, y: number, w: number, d: number, rot: number, edge?: Edge) => {
+  const add = (type: FurnitureType, x: number, y: number, w: number, d: number, rot: number, edge?: Edge, t?: number) => {
     const c = catalogItem(type);
-    const f: Furniture = { id: uid('f'), type, name: c.name, x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100, w, d, h: c.h, rotation: rot, color: c.color };
-    placed.push({ f, box: boxOf(f.x, f.y, w, d, rot), edge });
+    const h = type === 'pendant' ? floor.height : c.h;
+    const f: Furniture = { id: uid('f'), type, name: c.name, x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100, w, d, h, rotation: rot, color: c.color };
+    placed.push({ f, box: boxOf(f.x, f.y, w, d, rot), edge, t });
     pieces.push(f);
     return f;
   };
@@ -231,7 +249,7 @@ export function furnishRoomLocal(floor: Floor, room: Room, opts: FurnishOptions 
   /** Tries wall positions; score decides between candidates. */
   const onWall = (want: Want, w: number, d: number, score: (e: Edge, t: number) => number) => {
     const tall = catalogItem(want.type).h > 1.05;
-    let best: { x: number; y: number; rot: number; e: Edge; s: number } | null = null;
+    let best: { x: number; y: number; rot: number; e: Edge; s: number; t: number } | null = null;
     for (const e of edges) {
       if (e.len < w + 0.04) continue;
       const rot = rotationFor(e.n);
@@ -243,7 +261,7 @@ export function furnishRoomLocal(floor: Floor, room: Room, opts: FurnishOptions 
         if (!fits(box, tall, e, want.type)) continue;
         const s = score(e, t);
         if (!Number.isFinite(s)) continue;
-        if (!best || s > best.s) best = { x, y, rot, e, s };
+        if (!best || s > best.s) best = { x, y, rot, e, s, t };
       }
     }
     return best;
@@ -273,12 +291,12 @@ export function furnishRoomLocal(floor: Floor, room: Room, opts: FurnishOptions 
     let ref = want.ref ? [...placed].reverse().find((p) => p.f.type === want.ref) : undefined;
     let done = false;
 
-    if (want.spot === 'center' || (want.spot === 'front-of' && ref && want.type === 'rug')) {
+    if (want.spot === 'center' || (want.spot === 'front-of' && ref && (want.type === 'rug' || want.type === 'coffeeTable'))) {
       let target = center;
       let rot = 0;
       if (want.spot === 'front-of' && ref?.edge) {
         const n = ref.edge.n;
-        const dist = ref.f.d / 2 + d / 2 + 0.05;
+        const dist = ref.f.d / 2 + d / 2 + (want.type === 'coffeeTable' ? 0.45 : 0.05);
         target = { x: ref.f.x + n.x * dist, y: ref.f.y + n.y * dist };
         rot = ref.f.rotation;
       } else {
@@ -321,7 +339,7 @@ export function furnishRoomLocal(floor: Floor, room: Room, opts: FurnishOptions 
         for (const e2 of tries) {
           const r2 = onWall({ type: original.f.type, spot: 'wall-center' }, original.f.w, original.f.d, (e, t) => (e === e2 ? -Math.abs(t - e.len / 2) : -Infinity));
           if (!r2) continue;
-          add(original.f.type, r2.x, r2.y, original.f.w, original.f.d, r2.rot, r2.e);
+          add(original.f.type, r2.x, r2.y, original.f.w, original.f.d, r2.rot, r2.e, r2.t);
           ref = placed[placed.length - 1];
           best = onWall(want, w, d, strict);
           if (best) break;
@@ -335,8 +353,24 @@ export function furnishRoomLocal(floor: Floor, room: Room, opts: FurnishOptions 
       }
       best ??= onWall(want, w, d, (e) => e.len / 10);
       if (best) {
-        add(want.type, best.x, best.y, w, d, best.rot, best.e);
+        add(want.type, best.x, best.y, w, d, best.rot, best.e, best.t);
         done = true;
+      }
+    } else if (want.spot === 'beside' && ref?.edge && ref.t !== undefined) {
+      // Directly next to the reference piece along the same wall, left side first.
+      const e = ref.edge;
+      const off = e.inset + d / 2;
+      const tall = c.h > 1.05;
+      for (const side of [-1, 1]) {
+        const t = ref.t + side * (ref.f.w / 2 + w / 2 + 0.03);
+        if (t - w / 2 < 0 || t + w / 2 > e.len) continue;
+        const x = e.a.x + e.dir.x * t + e.n.x * off;
+        const y = e.a.y + e.dir.y * t + e.n.y * off;
+        const rot = rotationFor(e.n);
+        if (!fits(boxOf(x, y, w, d, rot), tall, e, want.type)) continue;
+        add(want.type, x, y, w, d, rot, e, t);
+        done = true;
+        break;
       }
     } else {
       const doorEdge = (e: Edge) => (e.doors.length ? 1 : 0);
@@ -372,7 +406,7 @@ export function furnishRoomLocal(floor: Floor, room: Room, opts: FurnishOptions 
       for (const ww of widths) {
         const best = onWall(want, Math.round(ww * 20) / 20, d, score);
         if (best) {
-          add(want.type, best.x, best.y, Math.round(ww * 20) / 20, d, best.rot, best.e);
+          add(want.type, best.x, best.y, Math.round(ww * 20) / 20, d, best.rot, best.e, best.t);
           done = true;
           break;
         }
@@ -405,8 +439,26 @@ export function parseWishes(text: string): FurnishOptions {
   const t = text.toLowerCase();
   const opts: FurnishOptions = { extra: [], remove: [] };
   const words: [RegExp, FurnitureType, Spot][] = [
+    [/couchtisch|wohnzimmertisch/, 'coffeeTable', 'center'],
+    [/nachttisch/, 'nightstand', 'wall-corner'],
+    [/kommode/, 'dresser', 'wall-free'],
+    [/sideboard|anrichte/, 'sideboard', 'wall-free'],
+    [/bücherregal|bibliothek/, 'bookcase', 'wall-free'],
+    [/klavier|piano/, 'piano', 'wall-free'],
+    [/kamin|ofen/, 'fireplace', 'wall-corner'],
+    [/aquarium/, 'aquarium', 'wall-free'],
+    [/babybett|gitterbett/, 'crib', 'wall-corner'],
+    [/etagenbett|hochbett|stockbett/, 'bunkBed', 'wall-corner'],
+    [/waschmaschine/, 'washer', 'wall-corner'],
+    [/trockner/, 'dryer', 'wall-corner'],
+    [/ecksofa|wohnlandschaft/, 'cornerSofa', 'wall-corner'],
+    [/runde[rn]? tisch/, 'roundTable', 'center'],
+    [/bürostuhl/, 'officeChair', 'wall-free'],
+    [/schminktisch/, 'vanity', 'wall-free'],
+    [/spiegel/, 'mirror', 'wall-free'],
+    [/bild|poster/, 'wallArt', 'wall-free'],
     [/schreibtisch|arbeitsplatz/, 'desk', 'wall-window'],
-    [/esstisch|tisch/, 'table', 'center'],
+    [/esstisch|(?<!couch|nacht|schreib|schmink|beistell|wohnzimmer)tisch/, 'table', 'center'],
     [/sessel/, 'armchair', 'wall-corner'],
     [/regal|bücher/, 'shelf', 'wall-free'],
     [/pflanze|grün/, 'plant', 'wall-corner'],

@@ -3,6 +3,7 @@ import { openingAt, uncoveredParts, wallsForRoom, wallsFromRooms } from '../buil
 import { SLAB, centroid, clampOpening, floorElevation, polygonArea, pointInPolygon, wallSegments } from '../geometry';
 import { sampleHouse, sampleProject } from '../sample';
 import { stairsAt } from '../stairs';
+import { findEntrance } from '../entrance';
 import { normalizeProject } from '../storage';
 import type { Room, Wall } from '../types';
 
@@ -106,6 +107,18 @@ describe('sample project', () => {
     expect(bottom.u).toBeLessThan(0.05);
     expect(top.u).toBeGreaterThan(0.95);
     expect(stairsAt(eg, s.x + 2, s.y)).toBeNull();
+  });
+
+  it('finds the front door and points outwards', () => {
+    const flat = sampleProject().floors[0];
+    const e = findEntrance(flat)!;
+    // The flat's entrance is in the top wall of the hall (y = 0), outside is −y.
+    expect(e.door.y).toBeCloseTo(0);
+    expect(e.out.y).toBeCloseTo(-1);
+    const house = sampleHouse().floors[0];
+    const h = findEntrance(house)!;
+    expect(h.door.x).toBeCloseTo(9);
+    expect(h.out.x).toBeCloseTo(1);
   });
 
   it('upgrades single-floor files from version 1', () => {

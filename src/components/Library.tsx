@@ -1,11 +1,20 @@
+import { useState } from 'react';
 import { CATALOG, type CatalogItem } from '../model/catalog';
+import { Icon } from './Icon';
 import { SLAB, floorBounds, snap, uid } from '../model/geometry';
 import { activeFloor, useEditor } from '../model/store';
 import { FurnitureSymbol } from './furnitureSymbols';
 import { planViewCenter } from './PlanView';
 
 export function Library({ onPlaced }: { onPlaced?: () => void }) {
-  const groups = CATALOG.reduce<Record<string, CatalogItem[]>>((acc, c) => {
+  const [query, setQuery] = useState('');
+  const [cat, setCat] = useState<string>('Alle');
+  const cats = ['Alle', ...new Set(CATALOG.map((c) => c.category))];
+  const q = query.trim().toLowerCase();
+  const visible = CATALOG.filter(
+    (c) => (cat === 'Alle' || c.category === cat) && (!q || `${c.name} ${c.category} ${c.tags ?? ''}`.toLowerCase().includes(q)),
+  );
+  const groups = visible.reduce<Record<string, CatalogItem[]>>((acc, c) => {
     (acc[c.category] ??= []).push(c);
     return acc;
   }, {});
@@ -21,7 +30,7 @@ export function Library({ onPlaced }: { onPlaced?: () => void }) {
       at = b ? { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 } : { x: 0, y: 0 };
     }
     const id = uid('f');
-    const h = c.type === 'stairs' ? floor.height + SLAB : c.h;
+    const h = c.type === 'stairs' ? floor.height + SLAB : c.type === 'pendant' ? floor.height : c.h;
     applyFloor((d) =>
       void d.furniture.push({ id, type: c.type, name: c.name, x: snap(at.x, 0.05), y: snap(at.y, 0.05), w: c.w, d: c.d, h, rotation: 0, color: c.color }),
     );
@@ -35,10 +44,23 @@ export function Library({ onPlaced }: { onPlaced?: () => void }) {
   return (
     <>
       <div className="eyebrow">Möbel</div>
-      <h3 className="panel-title">Einrichten</h3>
-      {Object.entries(groups).map(([cat, items]) => (
-        <div key={cat}>
-          <div className="eyebrow lib-cat">{cat}</div>
+      <h3 className="panel-title">Einrichten · {CATALOG.length} Teile</h3>
+      <label className="search" style={{ maxWidth: 'none', marginBottom: 10, display: 'block' }}>
+        <Icon name="search" size={16} />
+        <span className="sr-only">Möbel suchen</span>
+        <input type="search" placeholder="Suchen, z. B. Couchtisch" value={query} onChange={(e) => setQuery(e.target.value)} />
+      </label>
+      <div className="chips-wrap" style={{ marginBottom: 14 }}>
+        {cats.map((c) => (
+          <button key={c} className="chip" aria-pressed={cat === c} onClick={() => setCat(c)}>
+            {c}
+          </button>
+        ))}
+      </div>
+      {visible.length === 0 && <p className="muted">Nichts gefunden.</p>}
+      {Object.entries(groups).map(([group, items]) => (
+        <div key={group}>
+          <div className="eyebrow lib-cat">{group}</div>
           <div className="lib-grid">
             {items.map((c) => {
               const m = Math.max(c.w, c.d) * 1.15;

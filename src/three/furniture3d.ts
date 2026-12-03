@@ -5,6 +5,11 @@ import { stdMat } from './materials';
 const boxGeo = new THREE.BoxGeometry(1, 1, 1);
 const cylGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 24);
 const sphGeo = new THREE.SphereGeometry(0.5, 20, 14);
+const torusGeo = new THREE.TorusGeometry(0.33, 0.02, 8, 32);
+const coneGeo = new THREE.ConeGeometry(0.5, 0.45, 8);
+const fireMat = new THREE.MeshStandardMaterial({ color: '#ff9a50', emissive: '#ff7a20', emissiveIntensity: 1.2 });
+const aquaMat = new THREE.MeshPhysicalMaterial({ color: '#7fb8d0', transparent: true, opacity: 0.55, roughness: 0.05 });
+const waterMats = new Map<string, THREE.MeshPhysicalMaterial>();
 const shadeGeo = new THREE.CylinderGeometry(0.12, 0.2, 0.3, 24, 1, true);
 const shadeMat = new THREE.MeshStandardMaterial({ color: '#f3ead9', emissive: '#ffe2b0', emissiveIntensity: 0.6, side: THREE.DoubleSide });
 
@@ -29,6 +34,15 @@ function cyl(g: THREE.Group, color: string, r: number, h: number, x: number, y: 
   const m = new THREE.Mesh(cylGeo, stdMat(color, rough));
   m.scale.set(r * 2, h, r * 2);
   m.position.set(x, y + h / 2, z);
+  m.castShadow = true;
+  g.add(m);
+  return m;
+}
+
+function sph(g: THREE.Group, color: string, rx: number, ry: number, rz: number, x: number, y: number, z: number, rough = 0.9) {
+  const m = new THREE.Mesh(sphGeo, stdMat(color, rough));
+  m.scale.set(rx * 2, ry * 2, rz * 2);
+  m.position.set(x, y, z);
   m.castShadow = true;
   g.add(m);
   return m;
@@ -208,6 +222,286 @@ export function buildFurniture(f: Furniture): THREE.Group {
     case 'rug': {
       const m = box(g, color, w, 0.012, d, 0, 0, 0, 1);
       m.castShadow = false;
+      break;
+    }
+    case 'cornerSofa': {
+      // L-shape: long seat along the back (−z), short leg along the left side.
+      const seatH = 0.42;
+      const back = 0.22;
+      const depth = 0.9;
+      legs(0.08, 0.06);
+      box(g, color, w, seatH - 0.08, depth, 0, 0.08, -hd + depth / 2);
+      box(g, color, depth, seatH - 0.08, d - depth, -hw + depth / 2, 0.08, depth / 2);
+      box(g, dark, w, h - 0.08, back, 0, 0.08, -hd + back / 2);
+      box(g, dark, back, h - 0.08, d, -hw + back / 2, 0.08, 0);
+      box(g, dark, 0.18, 0.62, depth, hw - 0.09, 0.08, -hd + depth / 2);
+      box(g, shade(color, 1.06), w - back - 0.2, 0.12, depth - back - 0.02, back / 2 - 0.1, seatH, -hd + back + (depth - back) / 2);
+      box(g, shade(color, 1.06), depth - back - 0.02, 0.12, d - depth, -hw + back + (depth - back) / 2, seatH, depth / 2);
+      break;
+    }
+    case 'coffeeTable':
+    case 'sideTable':
+      legs(h - 0.03, 0.05, shade(color, 0.7), 0.018);
+      box(g, color, w, 0.03, d, 0, h - 0.03, 0, 0.5);
+      if (f.type === 'coffeeTable') box(g, shade(color, 0.85), w - 0.1, 0.02, d - 0.1, 0, 0.12, 0, 0.6);
+      break;
+    case 'sideboard':
+    case 'dresser':
+    case 'filingCabinet': {
+      legs(0.1, 0.05, '#2f2b28', 0.015);
+      box(g, color, w, h - 0.1, d, 0, 0.1, 0, 0.5);
+      const rows = f.type === 'sideboard' ? 1 : 3;
+      const cols = f.type === 'sideboard' ? Math.max(2, Math.round(w / 0.45)) : 1;
+      for (let r = 0; r < rows; r++)
+        for (let c = 0; c < cols; c++) {
+          const cw = w / cols;
+          const rh = (h - 0.12) / rows;
+          box(g, shade(color, 0.92), cw - 0.02, rh - 0.02, 0.01, -hw + cw * (c + 0.5), 0.11 + rh * r, hd + 0.005, 0.5);
+          box(g, '#8f8a84', 0.12, 0.015, 0.02, -hw + cw * (c + 0.5), 0.11 + rh * (r + 0.7), hd + 0.015, 0.3);
+        }
+      break;
+    }
+    case 'bookcase': {
+      box(g, color, 0.025, h, d, -hw + 0.0125, 0, 0);
+      box(g, color, 0.025, h, d, hw - 0.0125, 0, 0);
+      box(g, shade(color, 0.92), w, h, 0.01, 0, 0, -hd + 0.005);
+      const shelves = 6;
+      const cols = ['#7b8f9e', '#b5683b', '#d9c7a8', '#4f5b52', '#a24b3c', '#c9a27a'];
+      for (let i = 0; i <= shelves; i++) box(g, color, w, 0.025, d, 0, (i * (h - 0.025)) / shelves, 0);
+      for (let i = 0; i < shelves; i++) {
+        let x = -hw + 0.04;
+        let k = i * 5;
+        while (x < hw - 0.08) {
+          const bw = 0.025 + ((k * 31) % 4) * 0.008;
+          if ((k * 11) % 6) box(g, cols[k % cols.length], bw, 0.18 + ((k * 7) % 3) * 0.03, d * 0.75, x + bw / 2, (i * (h - 0.025)) / shelves + 0.025, 0.01);
+          x += bw + 0.004;
+          k++;
+        }
+      }
+      break;
+    }
+    case 'pouf':
+      cyl(g, color, Math.min(w, d) / 2, h, 0, 0, 0, 0.95);
+      break;
+    case 'fireplace':
+      box(g, color, w, 0.1, d, 0, 0, 0, 0.4);
+      box(g, color, w * 0.9, h * 0.6, d * 0.9, 0, 0.1, 0, 0.4);
+      box(g, '#ffb070', w * 0.6, h * 0.3, 0.01, 0, 0.25, hd * 0.9 + 0.006, 0.2).material = fireMat;
+      cyl(g, color, 0.08, h * 0.3, 0, 0.1 + h * 0.6, -0.05, 0.4);
+      break;
+    case 'piano':
+      box(g, color, w, h, d * 0.55, 0, 0, -hd + d * 0.275, 0.2);
+      box(g, color, w, 0.06, d * 0.45, 0, 0.7, hd - d * 0.225, 0.2);
+      box(g, '#f8f8f6', w - 0.1, 0.02, d * 0.2, 0, 0.76, -hd + d * 0.55 + d * 0.1, 0.3);
+      legs(0.7, 0.05, color, 0.03);
+      break;
+    case 'nightstand':
+      box(g, color, w, h, d, 0, 0, 0, 0.6);
+      box(g, shade(color, 0.9), w - 0.04, 0.16, 0.01, 0, h - 0.22, hd + 0.005);
+      break;
+    case 'crib': {
+      box(g, '#ffffff', w - 0.06, 0.12, d - 0.06, 0, 0.3, 0);
+      for (const sx of [-1, 1]) box(g, color, 0.04, h, d, sx * (hw - 0.02), 0, 0);
+      for (const sz of [-1, 1]) box(g, color, w, h, 0.04, 0, 0, sz * (hd - 0.02));
+      break;
+    }
+    case 'bunkBed': {
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(g, color, 0.06, h, 0.06, sx * (hw - 0.03), 0, sz * (hd - 0.03));
+      for (const y of [0.25, h - 0.55]) {
+        box(g, color, w, 0.1, d, 0, y, 0);
+        box(g, '#fbfaf7', w - 0.08, 0.14, d - 0.08, 0, y + 0.1, 0);
+        box(g, '#dfe5ea', w - 0.06, 0.04, d * 0.6, 0, y + 0.24, hd - d * 0.3);
+      }
+      box(g, color, 0.04, h, 0.04, hw - 0.15, 0, hd + 0.02);
+      for (let i = 1; i < 5; i++) box(g, color, 0.3, 0.03, 0.03, hw - 0.3, (h * i) / 5, hd + 0.02);
+      break;
+    }
+    case 'vanity':
+      legs(h - 0.03, 0.04, shade(color, 0.8), 0.015);
+      box(g, color, w, 0.05, d, 0, h - 0.05, 0, 0.4);
+      box(g, '#dde8ee', w * 0.6, 0.7, 0.02, 0, h + 0.05, -hd + 0.02, 0.05).material = stdMat('#e6eef2', 0.05, 0.6);
+      break;
+    case 'roundTable': {
+      cyl(g, shade(color, 0.7), 0.05, h - 0.03, 0, 0, 0, 0.5);
+      cyl(g, shade(color, 0.7), 0.25, 0.03, 0, 0, 0, 0.5);
+      cyl(g, color, Math.min(w, d) / 2, 0.03, 0, h - 0.03, 0, 0.5);
+      break;
+    }
+    case 'bench':
+      legs(h - 0.04, 0.06, shade(color, 0.7), 0.02);
+      box(g, color, w, 0.04, d, 0, h - 0.04, 0, 0.6);
+      break;
+    case 'barStool':
+      cyl(g, '#8f8a84', 0.02, h - 0.05, 0, 0, 0, 0.3);
+      cyl(g, '#8f8a84', 0.18, 0.02, 0, 0, 0, 0.3);
+      cyl(g, color, 0.18, 0.05, 0, h - 0.05, 0, 0.7);
+      break;
+    case 'officeChair':
+      for (let i = 0; i < 5; i++) {
+        const a = (i / 5) * Math.PI * 2;
+        const leg = box(g, '#2b2826', 0.04, 0.03, 0.3, Math.sin(a) * 0.15, 0.04, Math.cos(a) * 0.15);
+        leg.rotation.y = a;
+      }
+      cyl(g, '#8f8a84', 0.025, 0.4, 0, 0.05, 0, 0.3);
+      box(g, color, 0.5, 0.08, 0.48, 0, 0.45, 0.03, 0.8);
+      box(g, color, 0.46, 0.55, 0.06, 0, 0.55, -hd + 0.1, 0.8);
+      break;
+    case 'kitchenIsland':
+      box(g, color, w, h - 0.04, d - 0.1, 0, 0, -0.05, 0.5);
+      box(g, '#cfc8bd', w + 0.02, 0.04, d, 0, h - 0.04, 0, 0.35);
+      box(g, '#1d1d1d', w * 0.4, 0.012, d * 0.5, -hw + w * 0.3, h, -0.1, 0.2);
+      break;
+    case 'kitchenL': {
+      const kd = 0.62;
+      box(g, color, w, h - 0.04, kd, 0, 0, -hd + kd / 2, 0.5);
+      box(g, color, kd, h - 0.04, d - kd, -hw + kd / 2, 0, kd / 2, 0.5);
+      box(g, '#cfc8bd', w, 0.04, kd + 0.02, 0, h - 0.04, -hd + kd / 2, 0.35);
+      box(g, '#cfc8bd', kd + 0.02, 0.04, d - kd, -hw + kd / 2, h - 0.04, kd / 2, 0.35);
+      box(g, '#b8bcc0', 0.5, 0.02, 0.4, hw - 0.6, h - 0.03, -hd + kd / 2, 0.2);
+      box(g, '#1d1d1d', 0.6, 0.012, 0.5, -hw + kd / 2, h, 0.2, 0.2);
+      box(g, color, w, 0.7, 0.35, 0, 1.45, -hd + 0.175, 0.5);
+      for (let i = 1; i < Math.round(w / 0.6); i++) box(g, shade(color, 0.85), 0.006, h - 0.1, 0.005, -hw + (w * i) / Math.round(w / 0.6), 0.08, -hd + kd + 0.002);
+      break;
+    }
+    case 'tallCabinet':
+      box(g, color, w, h, d, 0, 0, 0, 0.5);
+      box(g, '#1d1d1d', w - 0.08, 0.6, 0.01, 0, 0.85, hd + 0.005, 0.15);
+      box(g, '#8f8a84', w - 0.15, 0.02, 0.03, 0, 1.4, hd + 0.015, 0.3);
+      break;
+    case 'doubleSink':
+      box(g, shade('#c9b79c', 1), w, h - 0.12, d, 0, 0.12, 0, 0.6);
+      box(g, color, w, 0.05, d, 0, h - 0.05, 0, 0.2);
+      for (const sx of [-1, 1]) {
+        box(g, '#cfd6da', w * 0.3, 0.01, d * 0.6, sx * w * 0.24, h - 0.005, 0.02, 0.15);
+        cyl(g, '#b8bcc0', 0.012, 0.18, sx * w * 0.24, h, -hd + 0.07, 0.2);
+      }
+      box(g, '#cfe3ee', w * 0.9, 0.7, 0.01, 0, h + 0.25, -hd + 0.005, 0.05).material = stdMat('#e6eef2', 0.05, 0.6);
+      break;
+    case 'washer':
+    case 'dryer': {
+      box(g, color, w, h, d, 0, 0, 0, 0.4);
+      const door = new THREE.Mesh(cylGeo, stdMat(f.type === 'washer' ? '#9fb6c4' : '#c8ccd0', 0.1));
+      door.scale.set(0.36, 0.02, 0.36);
+      door.rotation.x = Math.PI / 2;
+      door.position.set(0, h * 0.45, hd + 0.01);
+      g.add(door);
+      box(g, '#d4d7da', w - 0.04, 0.08, 0.01, 0, h - 0.12, hd + 0.005, 0.3);
+      break;
+    }
+    case 'towelRadiator':
+      for (const sx of [-1, 1]) box(g, color, 0.03, h, 0.03, sx * (hw - 0.015), 0.15, 0, 0.3);
+      for (let i = 0; i < 12; i++) box(g, color, w, 0.02, 0.02, 0, 0.2 + (i * (h - 0.1)) / 12, 0, 0.3);
+      break;
+    case 'radiator':
+      for (let i = 0; i < Math.round(w / 0.05); i++) box(g, color, 0.035, h, d, -hw + 0.025 + i * 0.05, 0.12, 0, 0.4);
+      break;
+    case 'bathCabinet':
+      box(g, color, w, h, d, 0, 0, 0, 0.5);
+      box(g, shade(color, 0.88), w, 0.006, 0.005, 0, h * 0.5, hd + 0.003);
+      break;
+    case 'mirror':
+      box(g, '#d9d3cb', w + 0.04, h + 0.04, 0.02, 0, 0.38, 0, 0.5);
+      box(g, color, w, h, 0.01, 0, 0.4, 0.012, 0.05).material = stdMat('#dfeaf0', 0.03, 0.9);
+      break;
+    case 'wallArt': {
+      box(g, '#2b2826', w + 0.04, h + 0.04, 0.025, 0, 1.18, 0, 0.5);
+      box(g, '#f6f1e9', w - 0.06, h - 0.06, 0.01, 0, 1.23, 0.012, 0.8);
+      box(g, color, w * 0.45, h * 0.5, 0.012, -w * 0.1, 1.3, 0.016, 0.8);
+      box(g, '#7b8f9e', w * 0.25, h * 0.3, 0.012, w * 0.2, 1.38, 0.016, 0.8);
+      break;
+    }
+    case 'pendant': {
+      cyl(g, color, 0.006, 0.7, 0, h - 0.7, 0, 0.4);
+      const sh = new THREE.Mesh(shadeGeo, shadeMat);
+      sh.scale.set(1.2, 0.9, 1.2);
+      sh.position.set(0, h - 0.8, 0);
+      g.add(sh);
+      const light = new THREE.PointLight('#ffd9a0', 0.9, 5, 2);
+      light.position.set(0, h - 0.9, 0);
+      g.add(light);
+      break;
+    }
+    case 'aquarium':
+      box(g, color, w, 0.7, d, 0, 0, 0, 0.4);
+      box(g, '#7fb8d0', w - 0.02, 0.5, d - 0.02, 0, 0.72, 0, 0.05).material = aquaMat;
+      box(g, color, w, 0.05, d, 0, h - 0.05, 0, 0.4);
+      for (let i = 0; i < 4; i++) sph(g, '#5f8a4e', 0.05, 0.12, 0.05, -hw + 0.15 + i * 0.22, 0.85, (i % 2 ? 1 : -1) * 0.06, 0.9);
+      break;
+    case 'bicycle': {
+      for (const sz of [-1, 1]) {
+        const wheel = new THREE.Mesh(torusGeo, stdMat('#1d1d1d', 0.8));
+        wheel.rotation.y = Math.PI / 2;
+        wheel.position.set(0, 0.35, sz * (hd - 0.35));
+        g.add(wheel);
+      }
+      const frame = box(g, color, 0.03, 0.03, d - 0.7, 0, 0.6, 0, 0.4);
+      frame.rotation.x = 0.1;
+      box(g, color, 0.03, 0.45, 0.03, 0, 0.35, 0.1, 0.4);
+      box(g, '#1d1d1d', 0.12, 0.04, 0.24, 0, 0.82, 0.12, 0.8);
+      box(g, '#8f8a84', 0.5, 0.025, 0.025, 0, 0.95, -hd + 0.4, 0.3);
+      break;
+    }
+    case 'tree': {
+      cyl(g, '#6b4f3a', 0.15, h * 0.45, 0, 0, 0, 0.9);
+      const r = Math.min(w, d) / 2;
+      sph(g, color, r, h * 0.3, r, 0, h * 0.62, 0);
+      sph(g, shade(color, 0.85), r * 0.7, h * 0.22, r * 0.7, r * 0.3, h * 0.78, -r * 0.2);
+      sph(g, shade(color, 1.08), r * 0.6, h * 0.2, r * 0.6, -r * 0.35, h * 0.7, r * 0.25);
+      break;
+    }
+    case 'bush':
+      sph(g, color, hw, h / 2, hd, 0, h / 2, 0);
+      sph(g, shade(color, 0.85), hw * 0.7, h * 0.4, hd * 0.7, hw * 0.3, h * 0.55, hd * 0.2);
+      break;
+    case 'hedge':
+      box(g, color, w, h, d, 0, 0, 0, 1);
+      box(g, shade(color, 1.08), w - 0.04, 0.06, d - 0.04, 0, h, 0, 1);
+      break;
+    case 'car': {
+      box(g, color, w, 0.55, d, 0, 0.3, 0, 0.3);
+      box(g, shade(color, 0.95), w - 0.1, 0.5, d * 0.5, 0, 0.85, -d * 0.03, 0.3);
+      box(g, '#2c3a44', w - 0.08, 0.38, d * 0.48, 0, 0.9, -d * 0.03, 0.05);
+      for (const sx of [-1, 1])
+        for (const sz of [-1, 1]) {
+          const wheel = new THREE.Mesh(cylGeo, stdMat('#1d1d1d', 0.8));
+          wheel.scale.set(0.64, 0.22, 0.64);
+          wheel.rotation.z = Math.PI / 2;
+          wheel.position.set(sx * (hw - 0.08), 0.32, sz * (hd - 0.8));
+          wheel.castShadow = true;
+          g.add(wheel);
+        }
+      break;
+    }
+    case 'lounger': {
+      for (const sz of [-1, 1]) box(g, '#8f8a84', w - 0.05, 0.25, 0.04, 0, 0, sz * (hd - 0.1), 0.3);
+      box(g, color, w, 0.08, d * 0.65, 0, 0.27, hd - d * 0.325, 0.9);
+      const back = box(g, color, w, 0.08, d * 0.38, 0, 0.27, -hd + d * 0.19, 0.9);
+      back.rotation.x = -0.6;
+      back.position.y = 0.5;
+      break;
+    }
+    case 'parasol': {
+      cyl(g, '#8f8a84', 0.025, h, 0, 0, 0, 0.3);
+      cyl(g, '#4f4a45', 0.25, 0.08, 0, 0, 0, 0.6);
+      const cone = new THREE.Mesh(coneGeo, stdMat(color, 0.9));
+      cone.scale.set(Math.min(w, d), 1, Math.min(w, d));
+      cone.position.set(0, h - 0.2, 0);
+      cone.castShadow = true;
+      g.add(cone);
+      break;
+    }
+    case 'bbq':
+      legs(0.6, 0.06, '#3b342e', 0.02);
+      box(g, color, w * 0.6, 0.35, d, 0, 0.6, 0, 0.5);
+      box(g, '#8f8a84', w * 0.2, 0.03, d, -hw + w * 0.1, 0.85, 0, 0.5);
+      box(g, '#8f8a84', w * 0.2, 0.03, d, hw - w * 0.1, 0.85, 0, 0.5);
+      break;
+    case 'pool': {
+      box(g, '#e9e3da', w, h, d, 0, 0, 0, 0.8);
+      const water = box(g, color, w - 0.3, 0.02, d - 0.3, 0, h, 0, 0.05);
+      if (!waterMats.has(color)) waterMats.set(color, new THREE.MeshPhysicalMaterial({ color, roughness: 0.05, metalness: 0, transparent: true, opacity: 0.9 }));
+      water.material = waterMats.get(color)!;
+      water.castShadow = false;
       break;
     }
     default:

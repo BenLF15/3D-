@@ -59,7 +59,54 @@ export type FurnitureType =
   | 'plant'
   | 'lamp'
   | 'rug'
-  | 'stairs';
+  | 'stairs'
+  // living
+  | 'cornerSofa'
+  | 'coffeeTable'
+  | 'sideTable'
+  | 'sideboard'
+  | 'bookcase'
+  | 'pouf'
+  | 'fireplace'
+  | 'piano'
+  // sleeping
+  | 'nightstand'
+  | 'dresser'
+  | 'crib'
+  | 'bunkBed'
+  | 'vanity'
+  // dining & work
+  | 'roundTable'
+  | 'bench'
+  | 'barStool'
+  | 'officeChair'
+  | 'filingCabinet'
+  // kitchen
+  | 'kitchenIsland'
+  | 'kitchenL'
+  | 'tallCabinet'
+  // bath & utility
+  | 'doubleSink'
+  | 'washer'
+  | 'dryer'
+  | 'towelRadiator'
+  | 'bathCabinet'
+  // decor & tech
+  | 'radiator'
+  | 'mirror'
+  | 'wallArt'
+  | 'pendant'
+  | 'aquarium'
+  | 'bicycle'
+  // outdoor
+  | 'tree'
+  | 'bush'
+  | 'hedge'
+  | 'car'
+  | 'lounger'
+  | 'parasol'
+  | 'bbq'
+  | 'pool';
 
 export interface Furniture {
   id: string;
@@ -104,6 +151,17 @@ export interface Floor {
   underlay?: Underlay;
 }
 
+/** Where the building stands; used for the map ground, neighbours and the sun. */
+export interface Site {
+  lat: number;
+  lon: number;
+  label: string;
+  /** Compass bearing (degrees, clockwise from north) of the plan's "up" direction. */
+  north: number;
+  ground: 'map' | 'satellite' | 'none';
+  neighbors: boolean;
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -112,6 +170,7 @@ export interface Project {
   settings: Settings;
   /** Bottom to top. Always at least one. */
   floors: Floor[];
+  site?: Site;
 }
 
 export type Selection =

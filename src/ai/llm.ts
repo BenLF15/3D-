@@ -136,7 +136,7 @@ Antworte nur mit JSON.`;
   return { totalArea: r.total_area > 10 && r.total_area < 1000 ? r.total_area : undefined, openKitchen: !!r.open_kitchen, rooms };
 }
 
-const TYPES: FurnitureType[] = ['sofa', 'armchair', 'bed', 'bedSingle', 'table', 'chair', 'desk', 'wardrobe', 'shelf', 'tv', 'kitchen', 'fridge', 'bathtub', 'shower', 'toilet', 'sink', 'plant', 'lamp', 'rug'];
+const TYPES: FurnitureType[] = ['sofa', 'cornerSofa', 'armchair', 'coffeeTable', 'sideTable', 'sideboard', 'bookcase', 'piano', 'fireplace', 'bed', 'bedSingle', 'nightstand', 'dresser', 'crib', 'bunkBed', 'table', 'roundTable', 'chair', 'desk', 'officeChair', 'wardrobe', 'shelf', 'tv', 'kitchen', 'fridge', 'bathtub', 'shower', 'toilet', 'sink', 'washer', 'dryer', 'plant', 'lamp', 'rug', 'mirror', 'wallArt', 'aquarium'];
 
 /** Turns furnishing wishes into pieces to add or leave out. */
 export async function understandWishes(text: string, roomName: string, onProgress?: Progress): Promise<FurnishOptions> {
@@ -150,7 +150,7 @@ export async function understandWishes(text: string, roomName: string, onProgres
     required: ['add', 'remove', 'seats'],
   };
   const system = `Du hilfst beim Einrichten des Raums „${roomName}“. Übersetze die Wünsche in Möbeltypen.
-Typen: sofa, armchair (Sessel), bed (Doppelbett), bedSingle, table (Esstisch), chair, desk (Schreibtisch), wardrobe (Kleiderschrank), shelf (Regal), tv, kitchen, fridge, bathtub, shower, toilet, sink, plant, lamp, rug (Teppich).
+Typen: sofa, cornerSofa (Ecksofa), armchair (Sessel), coffeeTable (Couchtisch), sideTable, sideboard, bookcase (Bücherregal), piano, fireplace (Kamin), bed (Doppelbett), bedSingle, nightstand, dresser (Kommode), crib (Babybett), bunkBed, table (Esstisch), roundTable, chair, desk (Schreibtisch), officeChair, wardrobe (Kleiderschrank), shelf (Regal), tv, kitchen, fridge, bathtub, shower, toilet, sink, washer, dryer, plant, lamp, rug (Teppich), mirror, wallArt (Bild), aquarium.
 add = gewünschte Möbel, remove = ausdrücklich unerwünschte Möbel, seats = Sitzplätze am Esstisch oder 0.
 Antworte nur mit JSON.`;
   const r = await askJson<{ add: string[]; remove: string[]; seats: number }>(system, text, schema, onProgress);

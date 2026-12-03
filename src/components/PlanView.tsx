@@ -860,6 +860,15 @@ export function PlanView() {
           </>
         )}
       </div>
+      {project.site && (
+        <div className="compass" title={`Norden (${project.site.north}°)`} aria-label="Nordpfeil">
+          <svg width="34" height="34" viewBox="-17 -17 34 34" style={{ transform: `rotate(${-project.site.north}deg)` }} aria-hidden>
+            <path d="M0 -13 L5 3 L0 0 L-5 3 Z" fill="var(--accent)" />
+            <path d="M0 13 L5 3 L0 0 L-5 3 Z" fill="var(--line-strong)" />
+          </svg>
+          <span style={{ position: 'absolute', top: 1, fontSize: 9, fontWeight: 700, transform: `rotate(${-project.site.north}deg) translateY(0)`, transformOrigin: '50% 21px' }}>N</span>
+        </div>
+      )}
       <div className="scale-info" aria-hidden>
         {Math.round(v.s)} px/m · Raster {formatLength(grid).replace(',00', '')}
       </div>

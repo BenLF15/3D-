@@ -2,14 +2,18 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { centroid, floorElevation, polygonArea, pointInPolygon, projectOnSegment, wallLength, wallSegments } from '../model/geometry';
+import { centroid, floorBounds, floorElevation, polygonArea, pointInPolygon, projectOnSegment, wallLength, wallSegments } from '../model/geometry';
 import { useEditor } from '../model/store';
 import type { Floor, Vec2 } from '../model/types';
 import { applyWallCut, buildModel, type BuiltModel } from '../three/buildModel';
+import { SiteEnvironment } from '../three/environment';
+import { DEFAULT_SITE, TILE_ATTRIBUTION, dateFor, dayOfYear } from '../geo/geo';
+import { SunControl } from './SunControl';
 import { useTheme } from '../theme';
 import { Icon } from './Icon';
 import { Joystick, joystickInput } from './Joystick';
 import { stairsAt } from '../model/stairs';
+import { findEntrance } from '../model/entrance';
 
 export type ViewPreset = 'persp' | 'top' | 'front' | 'side';
 export type WallMode = 'auto' | 'full' | 'low';
@@ -35,6 +39,8 @@ interface Ctx {
   tween: { from: [THREE.Vector3, THREE.Vector3]; to: [THREE.Vector3, THREE.Vector3]; t0: number; dur: number } | null;
   walk: { pos: THREE.Vector3; yaw: number; pitch: number; target: THREE.Vector3 | null; floor: number; eyeY: number; onStairs: boolean; lastU: number };
   keys: Set<string>;
+  env: SiteEnvironment;
+  hemi: THREE.HemisphereLight;
 }
 
 function cssVar(name: string, fallback: string) {
@@ -119,7 +125,7 @@ export function Viewer3D() {
     scene.environment = env;
     scene.environmentIntensity = 0.75;
 
-    const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 400);
+    const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 2500);
     camera.position.set(10, 12, 14);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
@@ -158,6 +164,10 @@ export function Viewer3D() {
       tween: null,
       walk: { pos: new THREE.Vector3(), yaw: 0, pitch: 0, target: null, floor: 0, eyeY: EYE, onStairs: false, lastU: 0 },
       keys: new Set(),
+      env: new SiteEnvironment(scene, () => {
+        if (ctxRef.current) ctxRef.current.dirty = true;
+      }),
+      hemi,
     };
     ctxRef.current = ctx;
     controls.addEventListener('change', () => (ctx.dirty = true));
@@ -334,7 +344,7 @@ export function Viewer3D() {
         if (now - roomCheck > 250) {
           roomCheck = now;
           const r = st ? null : P.floors[w.floor].rooms.find((q) => pointInPolygon({ x: w.pos.x, y: w.pos.z }, q.points));
-          setRoom(st ? 'Treppe' : (r?.name ?? null));
+          setRoom(st ? 'Treppe' : (r?.name ?? (w.floor === 0 ? 'Draußen' : null)));
         }
       } else {
         if (ctx.tween) {
@@ -404,6 +414,7 @@ export function Viewer3D() {
       window.removeEventListener('blur', blur);
       controls.dispose();
       disposeModel(ctx.model);
+      ctx.env.dispose();
       env.dispose();
       pmrem.dispose();
       renderer.dispose();
@@ -435,15 +446,9 @@ export function Viewer3D() {
     model.ceilings.forEach((c) => (c.visible = modeRef.current === 'walk'));
     ctx.scene.add(model.root);
 
-    const bg = new THREE.Color(cssVar('--bg', '#fbf9f6'));
-    ctx.scene.background = bg;
-    (ctx.ground.material as THREE.MeshStandardMaterial).color = bg.clone().multiplyScalar(dark ? 1.25 : 0.94);
-    ctx.scene.environmentIntensity = dark ? 0.55 : 0.75;
-
     // Sun follows the model so the shadow map stays tight.
     const r = model.radius;
-    ctx.sun.position.set(model.center.x + r * 0.6, r * 1.4 + 6, model.center.z + r * 0.9);
-    ctx.sun.target.position.copy(model.center);
+    applyLighting();
     const sc = ctx.sun.shadow.camera;
     sc.left = sc.bottom = -r * 1.1;
     sc.right = sc.top = r * 1.1;
@@ -457,6 +462,52 @@ export function Viewer3D() {
     }
     ctx.dirty = true;
   }, [project, dark]);
+
+  // ---------- surroundings: map ground, neighbours, sky and sun ----------
+  const site = project.site;
+  const [sunDay, setSunDay] = useState(() => dayOfYear(new Date()));
+  const [sunHour, setSunHour] = useState(() => {
+    const d = new Date();
+    return Math.round((d.getHours() + d.getMinutes() / 60) * 4) / 4;
+  });
+  const [sunOpen, setSunOpen] = useState(() => !matchMedia('(max-width: 860px)').matches);
+  const sunRef = useRef({ day: sunDay, hour: sunHour });
+  sunRef.current = { day: sunDay, hour: sunHour };
+  const sunSite = site ?? DEFAULT_SITE;
+
+  function applyLighting() {
+    const ctx = ctxRef.current;
+    if (!ctx?.model) return;
+    const model = ctx.model;
+    const P = projectRef.current;
+    // Without a location the sun is computed for the centre of Germany.
+    const s = P.site ?? DEFAULT_SITE;
+    const r = model.radius;
+    {
+      const d = dateFor(new Date().getFullYear(), Math.round(sunRef.current.day), sunRef.current.hour);
+      const el = ctx.env.applySun(d, s, ctx.sun, model.center, r * 1.6 + 12);
+      const day = Math.max(0, Math.min(1, (el + 3) / 15));
+      ctx.scene.background = null;
+      ctx.sun.intensity = el > 0 ? 2.4 * Math.min(1, el / 12) : 0;
+      ctx.hemi.intensity = 0.12 + 0.5 * day;
+      ctx.scene.environmentIntensity = 0.15 + 0.6 * day;
+      ctx.renderer.toneMappingExposure = 0.75 + 0.3 * day;
+      const horizon = new THREE.Color().setHSL(0.58, 0.25 * day, 0.08 + 0.72 * day);
+      ctx.scene.fog = new THREE.Fog(horizon, 140, 380);
+      (ctx.ground.material as THREE.MeshStandardMaterial).color = new THREE.Color('#9aa38a').multiplyScalar(0.35 + 0.65 * day);
+    }
+    ctx.dirty = true;
+  }
+
+  useEffect(() => {
+    const ctx = ctxRef.current;
+    if (!ctx) return;
+    applyLighting();
+    const f0 = project.floors[0];
+    const b = floorBounds(f0);
+    const origin = b ? { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 } : { x: 0, y: 0 };
+    void ctx.env.update(site, origin, f0.rooms.map((r) => r.points));
+  }, [site, sunDay, sunHour, project.floors, dark]);
 
   // ---------- selection outline ----------
   useEffect(() => {
@@ -484,8 +535,10 @@ export function Viewer3D() {
     if (mode === 'walk') {
       ctx.controls.enabled = false;
       ctx.tween = null;
-      enterFloor(floorRef.current);
-      ctx.walk.pitch = -0.05;
+      if (!enterAtFrontDoor()) {
+        enterFloor(floorRef.current);
+        ctx.walk.pitch = -0.05;
+      }
       ctx.camera.fov = 70;
       ctx.camera.updateProjectionMatrix();
       ctx.model?.ceilings.forEach((c) => (c.visible = true));
@@ -528,6 +581,25 @@ export function Viewer3D() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+
+  /** Places the walker outside, a few steps in front of the front door, looking at it. */
+  function enterAtFrontDoor(): boolean {
+    const ctx = ctxRef.current;
+    if (!ctx) return false;
+    const P = projectRef.current;
+    const e = findEntrance(P.floors[0]);
+    if (!e) return false;
+    ctx.walk.pos.set(e.door.x + e.out.x * 4.5, EYE, e.door.y + e.out.y * 4.5);
+    ctx.walk.yaw = Math.atan2(e.out.x, e.out.y);
+    ctx.walk.pitch = -0.04;
+    ctx.walk.target = null;
+    ctx.walk.floor = 0;
+    ctx.walk.onStairs = false;
+    ctx.walk.eyeY = EYE;
+    setWalkFloor(0);
+    ctx.dirty = true;
+    return true;
+  }
 
   /** Places the walker in the main room of storey `fi`. */
   function enterFloor(fi: number) {
@@ -580,6 +652,25 @@ export function Viewer3D() {
   return (
     <>
       <div ref={hostRef} className="three-host" />
+      {site && (
+        <>
+          <div className={`attribution ${walking ? 'top' : ''}`}>
+            {[site.ground !== 'none' ? TILE_ATTRIBUTION[site.ground] : null, site.neighbors ? 'Gebäude © OpenStreetMap' : null].filter(Boolean).join(' · ')}
+          </div>
+        </>
+      )}
+      <SunControl
+        day={sunDay}
+        hour={sunHour}
+        onDay={setSunDay}
+        onHour={setSunHour}
+        lat={sunSite.lat}
+        lon={sunSite.lon}
+        approximate={!site}
+        open={sunOpen}
+        onOpen={setSunOpen}
+        compact={walking}
+      />
       {!walking && (
         <>
           <div className="stage-float float-bottom" role="toolbar" aria-label="Kamera">
@@ -627,6 +718,9 @@ export function Viewer3D() {
                 </button>
               </>
             )}
+            <button className="btn" onClick={() => enterAtFrontDoor() || enterFloor(0)}>
+              <Icon name="door" size={16} /> Zur Haustür
+            </button>
             <button className="btn primary" onClick={() => useEditor.getState().setMode('3d')}>
               <Icon name="close" size={16} /> Begehung beenden
             </button>
