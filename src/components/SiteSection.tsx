@@ -1,10 +1,13 @@
 import { useState } from 'react';
+import { alignSite } from '../geo/align';
 import { currentPosition, googleEarthUrl, googleMapsUrl, osmUrl, reverseGeocode, searchAddress, type GeoResult } from '../geo/geo';
 import { useEditor } from '../model/store';
 import type { Project, Site } from '../model/types';
 import { Icon } from './Icon';
 
-/** Location of the project: address search, GPS, north direction and 3D surroundings. */
+type AlignState = { kind: 'busy' } | { kind: 'ok' | 'info' | 'error'; text: string } | null;
+
+/** Location of the project: address search, GPS, automatic alignment with the real building and 3D surroundings. */
 export function SiteSection({ project }: { project: Project }) {
   const { apply, showToast } = useEditor.getState();
   const site = project.site;
@@ -12,12 +15,42 @@ export function SiteSection({ project }: { project: Project }) {
   const [results, setResults] = useState<GeoResult[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [align, setAlign] = useState<AlignState>(null);
 
   const setSite = (s: Partial<Site> | null) =>
     apply((d) => {
       if (s === null) delete d.site;
-      else d.site = { lat: 0, lon: 0, label: '', north: 0, ground: '3d', neighbors: true, ...d.site, ...s, v: 2 };
+      else d.site = { lat: 0, lon: 0, label: '', north: 0, ground: '3d', neighbors: true, ...d.site, ...s, v: 3 };
     });
+
+  /** Compares the ground floor with the real buildings at the location and adjusts position and orientation. */
+  const autoAlign = async (base: Pick<Site, 'lat' | 'lon' | 'north'>, label?: string) => {
+    setAlign({ kind: 'busy' });
+    try {
+      const floor = useEditor.getState().project?.floors[0];
+      if (!floor) return;
+      const { result: r, hasBuildings } = await alignSite(floor, base);
+      if (!r) {
+        setAlign({ kind: 'info', text: hasBuildings ? 'Kein passendes Gebäude direkt am Standort gefunden – Ausrichtung bitte von Hand einstellen.' : 'An diesem Ort gibt es keine Gebäudedaten.' });
+        return;
+      }
+      setSite({ lat: r.lat, lon: r.lon, north: r.north, ...(label ? { label } : {}) });
+      setAlign({
+        kind: 'ok',
+        text: r.partOfBuilding
+          ? `Am Gebäude ausgerichtet (Grundfläche ${r.buildingArea} m², Wohnung liegt darin).`
+          : `Auf das echte Gebäude gesetzt und ausgerichtet (${r.buildingArea} m², Übereinstimmung ${Math.round(r.fit * 100)} %).`,
+      });
+    } catch (e) {
+      setAlign({ kind: 'error', text: e instanceof Error ? e.message : String(e) });
+    }
+  };
+
+  const choose = (lat: number, lon: number, label: string) => {
+    setSite({ lat, lon, label, north: 0 });
+    showToast('Standort gesetzt – wird mit der echten Umgebung abgeglichen');
+    void autoAlign({ lat, lon, north: 0 });
+  };
 
   const search = async () => {
     if (!q.trim()) return;
@@ -40,8 +73,7 @@ export function SiteSection({ project }: { project: Project }) {
     try {
       const p = await currentPosition();
       const label = (await reverseGeocode(p.lat, p.lon)) || `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`;
-      setSite({ ...p, label });
-      showToast('Standort übernommen');
+      choose(p.lat, p.lon, label);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
@@ -54,7 +86,7 @@ export function SiteSection({ project }: { project: Project }) {
       <h4 className="eyebrow">Standort & Umgebung</h4>
       {!site && (
         <p className="muted">
-          Adresse eingeben: In 3D liegt das Haus dann auf der echten Karte oder dem Luftbild, mit Nachbarhäusern und dem Sonnenstand des Orts.
+          Adresse eingeben: Die App sucht das echte Gebäude, richtet den Grundriss daran aus und baut Straßen, Nachbarhäuser und Bäume in 3D nach – mit dem Sonnenstand des Orts.
         </p>
       )}
       {site && (
@@ -63,7 +95,7 @@ export function SiteSection({ project }: { project: Project }) {
           <div>
             <b>{site.label.split(',').slice(0, 2).join(',') || 'Standort'}</b>
             <small className="mono">
-              {site.lat.toFixed(5)}, {site.lon.toFixed(5)}
+              {site.lat.toFixed(5)}, {site.lon.toFixed(5)} · {Math.round(site.north)}°
             </small>
           </div>
         </div>
@@ -74,7 +106,7 @@ export function SiteSection({ project }: { project: Project }) {
           e.preventDefault();
           void search();
         }}>
-        <input className="text-input" style={{ flex: '1 1 180px', width: 'auto' }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Straße, Ort" aria-label="Adresse suchen" />
+        <input className="text-input" style={{ flex: '1 1 180px', width: 'auto' }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Straße Hausnummer, Ort" aria-label="Adresse suchen" />
         <button className="btn sm primary" type="submit" disabled={busy || !q.trim()}>
           <Icon name="search" size={15} /> Suchen
         </button>
@@ -91,25 +123,34 @@ export function SiteSection({ project }: { project: Project }) {
               role="option"
               aria-selected={false}
               onClick={() => {
-                setSite({ lat: r.lat, lon: r.lon, label: r.label });
                 setResults(null);
                 setQ('');
-                showToast('Standort gesetzt – in 3D ansehen');
+                choose(r.lat, r.lon, r.label);
               }}>
               {r.label}
             </button>
           ))}
         </div>
       )}
+      {align && (
+        <p className={align.kind === 'error' ? 'ai-error' : 'muted'} style={{ fontSize: 12.5 }} role="status">
+          {align.kind === 'busy' ? 'Vergleiche mit der echten Umgebung …' : align.text}
+        </p>
+      )}
       {site && (
         <>
+          <div className="row-actions" style={{ marginBottom: 8 }}>
+            <button className="btn sm primary" onClick={() => void autoAlign(site)} disabled={align?.kind === 'busy'}>
+              <Icon name="pin" size={15} /> Am echten Gebäude ausrichten
+            </button>
+          </div>
           <label className="field">
             <span>Ausrichtung (Plan-Oben zeigt nach)</span>
             <span className="num">
               <input
                 inputMode="numeric"
                 aria-label="Nordrichtung in Grad"
-                value={site.north}
+                value={Math.round(site.north)}
                 onChange={(e) => {
                   const v = parseFloat(e.target.value);
                   if (Number.isFinite(v)) setSite({ north: ((Math.round(v) % 360) + 360) % 360 });
@@ -131,31 +172,20 @@ export function SiteSection({ project }: { project: Project }) {
                 {l}
               </button>
             ))}
-            <button className="chip" onClick={() => setSite({ north: (site.north + 15) % 360 })} aria-label="15 Grad drehen">
+            <button className="chip" onClick={() => setSite({ north: (Math.round(site.north) + 15) % 360 })} aria-label="15 Grad drehen">
               <Icon name="rotate" size={14} /> 15°
             </button>
           </div>
           <div className="field">
-            <span>Boden in 3D</span>
-            <div className="segmented">
-              {(
-                [
-                  ['3d', '3D'],
-                  ['satellite', 'Luftbild'],
-                  ['map', 'Karte'],
-                  ['none', 'Aus'],
-                ] as const
-              ).map(([k, l]) => (
-                <button key={k} aria-pressed={site.ground === k} onClick={() => setSite({ ground: k })}>
-                  {l}
-                </button>
-              ))}
+            <span>3D-Umgebung</span>
+            <button className="switch" role="switch" aria-checked={site.ground !== 'none'} aria-label="Echte 3D-Umgebung anzeigen" onClick={() => setSite({ ground: site.ground === 'none' ? '3d' : 'none' })} />
+          </div>
+          {site.ground !== 'none' && (
+            <div className="field">
+              <span>Gebäude & Bäume</span>
+              <button className="switch" role="switch" aria-checked={site.neighbors} aria-label="Gebäude und Bäume der Umgebung anzeigen" onClick={() => setSite({ neighbors: !site.neighbors })} />
             </div>
-          </div>
-          <div className="field">
-            <span>Gebäude & Bäume</span>
-            <button className="switch" role="switch" aria-checked={site.neighbors} aria-label="Gebäude und Bäume der Umgebung anzeigen" onClick={() => setSite({ neighbors: !site.neighbors })} />
-          </div>
+          )}
           <div className="row-actions">
             <a className="btn sm" href={googleMapsUrl(site)} target="_blank" rel="noreferrer">
               Google Maps
@@ -171,7 +201,7 @@ export function SiteSection({ project }: { project: Project }) {
             </button>
           </div>
           <p className="muted" style={{ fontSize: 12, marginTop: 8 }}>
-            Mitte des Erdgeschosses = gewählter Punkt. Die Ausrichtung so einstellen, dass das Haus auf dem Luftbild passt. Karten: OpenStreetMap, Esri.
+            Straßen, Gebäude, Grünflächen und Bäume kommen aus OpenStreetMap. Mit der genauen Hausnummer findet der Abgleich das richtige Gebäude.
           </p>
         </>
       )}

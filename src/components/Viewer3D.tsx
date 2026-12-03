@@ -6,8 +6,9 @@ import { centroid, floorBounds, floorElevation, polygonArea, pointInPolygon, pro
 import { useEditor } from '../model/store';
 import type { Floor, Vec2 } from '../model/types';
 import { applyWallCut, buildModel, type BuiltModel } from '../three/buildModel';
-import { LAYER, SiteEnvironment, flatLayer } from '../three/environment';
-import { DEFAULT_SITE, TILE_ATTRIBUTION, dateFor, dayOfYear } from '../geo/geo';
+import { LAYER, SiteEnvironment, flatLayer, type SurroundingsStatus } from '../three/environment';
+import { DEFAULT_SITE, dateFor, dayOfYear } from '../geo/geo';
+import { alignSite } from '../geo/align';
 import { SunControl } from './SunControl';
 import { useTheme } from '../theme';
 import { Icon } from './Icon';
@@ -86,6 +87,7 @@ export function Viewer3D() {
   const mode = useEditor((s) => s.mode);
   const selection = useEditor((s) => s.selection);
   const { dark } = useTheme();
+  const [envStatus, setEnvStatus] = useState<SurroundingsStatus>('off');
   const [preset, setPreset] = useState<ViewPreset>('persp');
   const [wallMode, setWallMode] = useState<WallMode>('auto');
   const [room, setRoom] = useState<string | null>(null);
@@ -170,9 +172,13 @@ export function Viewer3D() {
       tween: null,
       walk: { pos: new THREE.Vector3(), yaw: 0, pitch: 0, target: null, floor: 0, eyeY: EYE, onStairs: false, lastU: 0 },
       keys: new Set(),
-      env: new SiteEnvironment(scene, () => {
-        if (ctxRef.current) ctxRef.current.dirty = ctxRef.current.shadows = true;
-      }),
+      env: new SiteEnvironment(
+        scene,
+        () => {
+          if (ctxRef.current) ctxRef.current.dirty = ctxRef.current.shadows = true;
+        },
+        (s) => setEnvStatus(s),
+      ),
       hemi,
     };
     ctxRef.current = ctx;
@@ -520,7 +526,7 @@ export function Viewer3D() {
       ctx.renderer.toneMappingExposure = 0.75 + 0.3 * day;
       const horizon = new THREE.Color().setHSL(0.58, 0.25 * day, 0.08 + 0.72 * day);
       ctx.scene.fog = new THREE.Fog(horizon, 140, 380);
-      (ctx.ground.material as THREE.MeshStandardMaterial).color = new THREE.Color(P.site?.ground === '3d' ? '#a3a596' : '#9aa38a').multiplyScalar(0.35 + 0.65 * day);
+      (ctx.ground.material as THREE.MeshStandardMaterial).color = new THREE.Color(P.site && P.site.ground !== 'none' ? '#a3a596' : '#9aa38a').multiplyScalar(0.35 + 0.65 * day);
 
       // Interior: daylight through the windows follows the sun; room lights switch on at dusk.
       const mode = lightModeRef.current;
@@ -562,6 +568,31 @@ export function Viewer3D() {
     ctx.controls.maxDistance = Math.max(25, diag * 1.4);
     void ctx.env.update(site, origin, f0.rooms.map((r) => r.points), plot);
   }, [site, project.floors, margin, fence]);
+
+  // Locations set before the automatic comparison existed are aligned with the real building once.
+  useEffect(() => {
+    if (!site || (site.v ?? 0) >= 3 || site.ground === 'none') return;
+    let live = true;
+    const base = { lat: site.lat, lon: site.lon, north: site.north };
+    alignSite(project.floors[0], base)
+      .then(({ result }) => {
+        if (!live) return;
+        const cur = useEditor.getState().project?.site;
+        // Only if nobody changed the location meanwhile.
+        if (!cur || cur.lat !== base.lat || cur.lon !== base.lon) return;
+        useEditor.getState().apply((d) => {
+          if (d.site) Object.assign(d.site, result ? { lat: result.lat, lon: result.lon, north: result.north } : {}, { v: 3 });
+        });
+        if (result) useEditor.getState().showToast('Grundriss am echten Gebäude ausgerichtet');
+      })
+      .catch(() => {
+        /* offline: try again next time */
+      });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [site?.lat, site?.lon, site?.v]);
 
   // ---------- selection outline ----------
   useEffect(() => {
@@ -710,8 +741,19 @@ export function Viewer3D() {
       <div ref={hostRef} className="three-host" />
       {site && (
         <>
-          <div className={`attribution ${walking ? 'top' : ''}`}>
-            {[site.ground === 'map' || site.ground === 'satellite' ? TILE_ATTRIBUTION[site.ground] : null, site.ground === '3d' || site.neighbors ? 'Umgebung © OpenStreetMap-Mitwirkende' : null].filter(Boolean).join(' · ')}
+          <div className={`attribution ${walking ? 'top' : ''}`} role="status">
+            {envStatus === 'loading' && <span>Echte Umgebung wird geladen … · </span>}
+            {envStatus === 'empty' && <span>Keine Kartendaten an diesem Ort · </span>}
+            {envStatus === 'error' && (
+              <span>
+                Umgebung nicht erreichbar ·{' '}
+                <button className="link-btn" onClick={() => ctxRef.current?.env.retry()}>
+                  Erneut versuchen
+                </button>{' '}
+                ·{' '}
+              </span>
+            )}
+            {site.ground !== 'none' && 'Umgebung © OpenStreetMap-Mitwirkende'}
           </div>
         </>
       )}

@@ -1619,3 +1619,13 @@ a.btn {
   padding: 0 10px;
   font-size: 12px;
 }
+
+.link-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}

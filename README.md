@@ -57,14 +57,22 @@ Grenzen: Schräg fotografierte Pläne, nur als Umriss gezeichnete Wände und nic
 
 ## Standort und Umgebung
 
-In den Projekteinstellungen unter „Standort & Umgebung“ lässt sich eine Adresse suchen (OpenStreetMap Nominatim) oder der GPS-Standort des Geräts übernehmen. Mit der Ausrichtung („Plan-Oben zeigt nach …“) wird das Haus gedreht, bis es auf dem Luftbild passt. In 3D erscheinen dann:
+In den Projekteinstellungen unter „Standort & Umgebung“ lässt sich eine Adresse suchen (OpenStreetMap Nominatim) oder der GPS-Standort des Geräts übernehmen.
 
-- eine **3D-Umgebung** aus OpenStreetMap (Standard):
-  - Nachbarhäuser mit Putzfassaden, Fensterreihen pro Geschoss und Flach- oder Walmdach
-  - Straßen mit Gehwegen, Fuß- und Radwege
-  - Grünflächen, Parks, Wald und Wasser
-  - Bäume
-- wahlweise der Boden als **Luftbild** (Esri World Imagery) oder **Karte** (OpenStreetMap),
+**Automatischer Abgleich mit der echten Umgebung:** Nach dem Setzen des Standorts sucht die App in den OpenStreetMap-Daten das Gebäude an dieser Stelle und vergleicht es mit dem Erdgeschoss:
+- Der Grundriss wird so gedreht, dass seine Wände parallel zum echten Gebäude laufen.
+- Welche der vier möglichen Drehungen passt, entscheiden der Formvergleich und die Haustür, die zur nächsten Straße zeigen soll.
+- Ist der Grundriss das ganze Haus, wird er genau auf das echte Gebäude gesetzt. Ist er eine Wohnung in einem größeren Haus, wird er nur ausgerichtet.
+- „Am echten Gebäude ausrichten“ wiederholt den Abgleich; die Ausrichtung lässt sich auch von Hand ändern.
+
+In 3D erscheint dann die **echte Umgebung** aus OpenStreetMap:
+- Nachbarhäuser mit Putzfassaden, Fensterreihen pro Geschoss und Flach- oder Walmdach
+- Straßen mit Gehwegen, Fuß- und Radwege
+- Grünflächen, Parks, Wald und Wasser
+- Bäume
+
+Die Daten kommen von öffentlichen Overpass-Servern. Ist einer überlastet, fragt die App automatisch den nächsten. Sind alle nicht erreichbar, zeigt die 3D-Ansicht „Erneut versuchen“.
+
 - ein **Himmel** mit **Sonnenstand** und passendem Schattenwurf.
 
 **Zeitregler:** In 3D und in der Begehung lassen sich Tageszeit und Jahreszeit mit zwei Reglern verschieben, auch ohne gesetzten Standort (dann gilt die Mitte Deutschlands). Angezeigt werden Sonnenaufgang, Sonnenuntergang, Sonnenhöhe und Himmelsrichtung. Es gibt Schnellwahlen (Morgen, Mittag, Abend, Nacht; Frühling, Sommer, Herbst, Winter) und Zeitraffer für einen ganzen Tag oder ein ganzes Jahr.
