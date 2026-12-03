@@ -1,7 +1,6 @@
 /**
  * Location services from free, open sources:
- *  - address search: OpenStreetMap Nominatim
- *  - map tiles: OpenStreetMap; aerial imagery: Esri World Imagery
+ *  - address search: Photon and Nominatim (see search.ts)
  *  - surrounding buildings: OpenStreetMap via the Overpass API
  *  - sun position: computed locally (NOAA formulas)
  * Requests come from the user's browser only when location features are used.
@@ -12,14 +11,6 @@ export interface GeoResult {
   label: string;
   lat: number;
   lon: number;
-}
-
-export async function searchAddress(q: string, signal?: AbortSignal): Promise<GeoResult[]> {
-  const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&accept-language=de&q=${encodeURIComponent(q)}`;
-  const r = await fetch(url, { signal, headers: { Accept: 'application/json' } });
-  if (!r.ok) throw new Error(`Adresssuche fehlgeschlagen (${r.status}).`);
-  const list = (await r.json()) as { display_name: string; lat: string; lon: string }[];
-  return list.map((x) => ({ label: x.display_name, lat: parseFloat(x.lat), lon: parseFloat(x.lon) }));
 }
 
 export async function reverseGeocode(lat: number, lon: number): Promise<string> {

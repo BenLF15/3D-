@@ -57,7 +57,13 @@ Grenzen: Schräg fotografierte Pläne, nur als Umriss gezeichnete Wände und nic
 
 ## Standort und Umgebung
 
-In den Projekteinstellungen unter „Standort & Umgebung“ lässt sich eine Adresse suchen (OpenStreetMap Nominatim) oder der GPS-Standort des Geräts übernehmen.
+In den Projekteinstellungen unter „Standort & Umgebung“ lässt sich eine Adresse suchen oder der GPS-Standort des Geräts übernehmen.
+
+**Fehlertolerante Ortssuche:**
+- Schon beim Tippen erscheinen Vorschläge (Photon), auch bei Tippfehlern: „Kurfürstendam 2“ findet „Kurfürstendamm 20, 10719 Berlin“.
+- Typische Schreibweisen werden korrigiert: „Hauptstr.“, „strasse“, „Hauptstr12“, „Muenchen“, vertippte Städtenamen wie „Berln“ oder „Frankfur am Mein“.
+- Photon und Nominatim werden parallel gefragt, die Treffer zusammengeführt und nach Ähnlichkeit sortiert. Bei einer Korrektur steht „Meintest du: …“ darüber.
+- Gibt es die Adresse nicht, zeigt die Suche die Straße oder den Ort („Genau diese Adresse gibt es nicht – ähnliche Treffer“).
 
 **Automatischer Abgleich mit der echten Umgebung:** Nach dem Setzen des Standorts sucht die App in den OpenStreetMap-Daten das Gebäude an dieser Stelle und vergleicht es mit dem Erdgeschoss:
 - Der Grundriss wird so gedreht, dass seine Wände parallel zum echten Gebäude laufen.
