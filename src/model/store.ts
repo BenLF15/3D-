@@ -54,6 +54,13 @@ export function activeFloor(s: { project: Project | null; floorIndex: number }):
 
 export const useFloor = () => useEditor((s) => activeFloor(s));
 
+/** Writes a pending change immediately (e.g. before the page reloads for an update). */
+export function flushSave() {
+  clearTimeout(saveTimer);
+  const p = useEditor.getState().project;
+  if (p) saveProject(p);
+}
+
 export const useEditor = create<EditorState>((set, get) => {
   const scheduleSave = () => {
     clearTimeout(saveTimer);
