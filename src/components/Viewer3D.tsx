@@ -387,6 +387,11 @@ export function Viewer3D() {
         controls.update();
       }
 
+      // A flat inside a real building: seen from the side the building stays whole (storeys
+      // above in place, the flat's outer walls closed); looking in from above opens it.
+      if (!walking && ctx.env.viewFrom(camera.position.y)) ctx.dirty = ctx.shadows = true;
+      const closedFlat = !walking && ctx.env.closed;
+
       // Dollhouse wall cutting.
       if (ctx.model) {
         const wm = wallModeRef.current;
@@ -406,7 +411,7 @@ export function Viewer3D() {
           let target = entry.wall.height;
           if (!walking && entry.floor === active) {
             if (wm === 'low') target = Math.min(target, LOW_CUT);
-            else if (wm === 'auto' && !steep) {
+            else if (wm === 'auto' && !steep && !closedFlat) {
               let nx = entry.normal.x;
               let nz = entry.normal.y;
               if (nx * (entry.mid.x - c.x) + nz * (entry.mid.y - c.z) < 0) {
@@ -576,7 +581,7 @@ export function Viewer3D() {
 
   // Locations set before the fitting into the surroundings existed are fitted once.
   useEffect(() => {
-    if (!site || (site.v ?? 0) >= 4 || site.ground === 'none') return;
+    if (!site || (site.v ?? 0) >= 5 || site.ground === 'none') return;
     let live = true;
     const base = { lat: site.lat, lon: site.lon, north: site.north, kind: site.kind };
     placeSite(project, base)
@@ -586,7 +591,7 @@ export function Viewer3D() {
         // Only if nobody changed the location meanwhile.
         if (!cur || cur.lat !== base.lat || cur.lon !== base.lon) return;
         useEditor.getState().apply((d) => {
-          if (d.site) Object.assign(d.site, result ? { lat: result.lat, lon: result.lon, north: result.north, mode: result.mode, level: result.level, hostLevels: result.hostLevels } : {}, { v: 4 });
+          if (d.site) Object.assign(d.site, result ? { lat: result.lat, lon: result.lon, north: result.north, mode: result.mode, level: result.level, hostLevels: result.hostLevels } : {}, { v: 5 });
         });
         if (result) useEditor.getState().showToast(result.mode === 'flat' ? 'Wohnung in ein Gebäude der Umgebung eingepasst' : result.mode === 'house' ? 'Haus in die Straße eingepasst' : 'Auf freier Fläche platziert');
       })

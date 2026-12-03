@@ -50,7 +50,31 @@ function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext2D) => 
 
 const PLASTER = ['#efe6d8', '#e7ddcc', '#f2efe9', '#ded3c4', '#e9d9c3', '#d9d4cc', '#efe2cf', '#e3d6d0'];
 
-/** One window bay (2.6 m wide) of one storey (3 m high). */
+/** One outline edge of the host building: start, direction, outward normal, stretches in front of the flat. */
+interface FacadeEdge {
+  a: Vec2;
+  u: Vec2;
+  n: Vec2;
+  len: number;
+  spans: [number, number][];
+}
+
+/** Storey height of the facade texture: window rows repeat every STOREY_H from the ground. */
+const STOREY_H = 3;
+
+/**
+ * Extruded side walls get v = 1 - height above the piece's bottom (upside down, counted from the
+ * piece). This sets v = height above the ground (`base` = the piece's bottom), so the facade
+ * stands upright with its storey lines at whole multiples of STOREY_H, and stacked pieces line up.
+ */
+function shiftV(geo: THREE.BufferGeometry, base: number) {
+  const uv = geo.getAttribute('uv');
+  if (!uv) return;
+  for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i) + base);
+  uv.needsUpdate = true;
+}
+
+/** One window bay (2.6 m wide) of one storey (STOREY_H high). */
 function facadeTexture(base: string, seed: number) {
   return canvasTex(
     128,
@@ -84,8 +108,70 @@ function facadeTexture(base: string, seed: number) {
       g.fillRect(0, 144, 128, 4);
     },
     2.6,
-    3,
+    STOREY_H,
   );
+}
+
+/** Facade without painted windows (the flat's host building gets real ones matching the flat). */
+function plainFacadeTexture(base: string, seed: number) {
+  return canvasTex(
+    128,
+    148,
+    (g) => {
+      g.fillStyle = base;
+      g.fillRect(0, 0, 128, 148);
+      for (let i = 0; i < 260; i++) {
+        g.fillStyle = `rgba(0,0,0,${0.02 + ((i * seed) % 7) * 0.004})`;
+        g.fillRect((i * 37 + seed * 11) % 128, (i * 53 + seed * 7) % 148, 2, 2);
+      }
+      g.fillStyle = 'rgba(0,0,0,0.06)';
+      g.fillRect(0, 144, 128, 4);
+    },
+    2.6,
+    STOREY_H,
+  );
+}
+
+/**
+ * A window of the given size (m) in the style of the planned flat's windows: white frame,
+ * mullion on wide windows, stone sill below. The texture covers
+ * the window plus a 0.08 m sill strip at the bottom.
+ */
+function windowTexture(w: number, h: number) {
+  const ppm = 64;
+  const W = Math.max(16, Math.round(w * ppm));
+  const S = Math.round(0.08 * ppm);
+  const H = Math.max(16, Math.round(h * ppm)) + S;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const g = c.getContext('2d')!;
+  const f = Math.max(3, Math.round(0.07 * ppm));
+  g.fillStyle = 'rgba(0,0,0,0.25)';
+  g.fillRect(0, 0, W, H - S);
+  g.fillStyle = '#f7f5f1';
+  g.fillRect(1, 1, W - 2, H - S - 2);
+  const glass = g.createLinearGradient(0, f, 0, H - S - f);
+  glass.addColorStop(0, '#c3d3de');
+  glass.addColorStop(1, '#8ea3b1');
+  g.fillStyle = glass;
+  g.fillRect(f, f, W - 2 * f, H - S - 2 * f);
+  g.fillStyle = '#f7f5f1';
+  if (w >= 0.9) g.fillRect(W / 2 - f / 2, f, f, H - S - 2 * f);
+  g.fillStyle = 'rgba(255,255,255,0.16)';
+  g.fillRect(f + 3, f + 3, Math.max(2, W / 2 - 2 * f), Math.max(2, (H - S) * 0.3));
+  g.fillStyle = '#cfc8bd';
+  g.fillRect(0, H - S, W, S);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+/** Roof height used by building() (0 for flat roofs). */
+function roofHeight(pts: Vec2[], b: { roof: string }, noRoof = false) {
+  const pitched = b.roof === 'pitched' && pts.length <= 12 && !noRoof;
+  return pitched ? Math.min(4, Math.max(1.5, Math.sqrt(Math.abs(areaOf(pts))) * 0.35)) : 0;
 }
 
 function groundTexture(kind: 'asphalt' | 'paving' | 'grass' | 'water' | 'wood' | 'lawn') {
@@ -403,14 +489,17 @@ export class SiteEnvironment {
    */
   private hostBuilding(pts: Vec2[], b: Surroundings['buildings'][number], floors: Floor[], level: number) {
     const levels = Math.max(1, b.levels);
-    const storeyH = Math.max(2.8, b.height / levels);
+    // The flat takes whole storeys of the building, on the same grid as the facade's window rows,
+    // so the building's windows line up above and below it.
+    const storeyH = STOREY_H;
     const lvl = Math.max(0, Math.min(level, levels - floors.length));
     const elevation = lvl * storeyH;
-    const aptH = floors.reduce((sum, f) => sum + f.height + SLAB, 0);
+    const flatH = floors.reduce((sum, f) => sum + f.height + SLAB, 0);
+    const aptH = Math.max(floors.length, Math.ceil(flatH / storeyH - 0.05)) * storeyH;
     const top = Math.max(b.height, elevation + aptH);
 
     // Below the flat.
-    if (elevation > 0.3) this.building(pts, { ...b, height: elevation, roof: 'flat' }, { noRoof: true });
+    if (elevation > 0.3) this.building(pts, { ...b, height: elevation, roof: 'flat' }, { noRoof: true, plain: true });
 
     // Cut-out: rooms and walls of all storeys, plus the hall in front of the flat's door.
     const ringOf = (q: Vec2[]): [number, number][] => [...q.map((p) => [p.x, p.y] as [number, number]), [q[0].x, q[0].y]];
@@ -461,7 +550,7 @@ export class SiteEnvironment {
     }
 
     // The flat's storey band.
-    const { wall, key } = this.facade(pts, b);
+    const { wall, key, color } = this.facade(pts, b, true);
     const plaster = this.mat('hall-plaster', () => new THREE.MeshStandardMaterial({ color: '#ece7df', roughness: 0.95 }));
     const cutTop = this.mat('band-cut', () => new THREE.MeshStandardMaterial({ color: '#a39d95', roughness: 0.95 }));
     this.target = this.hostBand;
@@ -485,11 +574,91 @@ export class SiteEnvironment {
       const geo = new THREE.ExtrudeGeometry(shape, { depth: aptH, bevelEnabled: false });
       geo.rotateX(-Math.PI / 2);
       const [caps, sides] = splitGroups(geo);
+      shiftV(sides, elevation);
       this.batch('band-cut', cutTop, caps, true);
       // Outer faces get the facade, faces towards the flat and the hall are plastered.
       const [outer, inner] = splitByFace(sides, (x, z) => onOutline(x, z));
       if (outer) this.batch(`facade-${key}`, wall, outer, true);
       if (inner) this.batch('hall-plaster', plaster, inner, true);
+    }
+    // Where the flat meets the facade: a thin skin of plain plaster in the building's colour
+    // over the flat's outer walls, open at the flat's own windows and doors.
+    const skinMat = this.mat(`skin-${color}`, () => new THREE.MeshStandardMaterial({ color, roughness: 0.92, side: THREE.DoubleSide }));
+    const inHole = (x: number, y: number) =>
+      hole.some((poly) => pointInPolygon({ x, y }, poly[0].map(([px, py]) => ({ x: px, y: py }))) && !poly.slice(1).some((h) => pointInPolygon({ x, y }, h.map(([px, py]) => ({ x: px, y: py })))));
+    const flatOpenings: { c: Vec2; o: Floor['openings'][number]; base: number; t: number }[] = [];
+    let base = 0;
+    for (const f of floors) {
+      for (const o of f.openings) {
+        const w = f.walls.find((x) => x.id === o.wallId);
+        if (!w) continue;
+        const d = wallDir(w);
+        flatOpenings.push({ c: { x: w.a.x + d.x * o.offset, y: w.a.y + d.y * o.offset }, o, base, t: w.thickness });
+      }
+      base += f.height + SLAB;
+    }
+    const edges: FacadeEdge[] = [];
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i];
+      const c = pts[(i + 1) % pts.length];
+      const len = Math.hypot(c.x - a.x, c.y - a.y);
+      if (len < 0.5) continue;
+      const u = { x: (c.x - a.x) / len, y: (c.y - a.y) / len };
+      let n = { x: u.y, y: -u.x };
+      const m = { x: (a.x + c.x) / 2, y: (a.y + c.y) / 2 };
+      if (pointInPolygon({ x: m.x + n.x * 0.1, y: m.y + n.y * 0.1 }, pts)) n = { x: -n.x, y: -n.y };
+      // Stretches of this edge in front of the flat.
+      const spans: [number, number][] = [];
+      let open: number | null = null;
+      for (let t = 0.05; t <= len - 0.05 + 1e-6; t += 0.1) {
+        const hit = inHole(a.x + u.x * t - n.x * 0.15, a.y + u.y * t - n.y * 0.15);
+        if (hit && open === null) open = Math.max(0, t - 0.05);
+        if (!hit && open !== null) {
+          spans.push([open, t - 0.05]);
+          open = null;
+        }
+      }
+      if (open !== null) spans.push([open, len]);
+      // The flat's walls may stand slightly proud of the facade line: lay the skin just outside them.
+      let proud = 0;
+      for (const f of floors)
+        for (const w of f.walls) {
+          const wn = wallNormal(w);
+          const h = w.thickness / 2;
+          for (const p of [w.a, w.b])
+            for (const sgn of [-1, 1]) {
+              const q = { x: p.x + wn.x * h * sgn, y: p.y + wn.y * h * sgn };
+              const along = (q.x - a.x) * u.x + (q.y - a.y) * u.y;
+              const across = (q.x - a.x) * n.x + (q.y - a.y) * n.y;
+              if (along > -0.5 && along < len + 0.5 && across > -0.8 && across < 0.8) proud = Math.max(proud, across);
+            }
+        }
+      const lift = proud + 0.025;
+      edges.push({ a, u, n, len, spans: spans.filter(([r0, r1]) => r1 - r0 >= 0.3) });
+      for (const [r0, r1] of spans) {
+        if (r1 - r0 < 0.3) continue;
+        // A little past the flat's ends, so its wall ends don't show beside the skin.
+        const s0 = Math.max(0, r0 - 0.2);
+        const s1 = Math.min(len, r1 + 0.2);
+        const shape = new THREE.Shape([new THREE.Vector2(s0, 0), new THREE.Vector2(s1, 0), new THREE.Vector2(s1, aptH), new THREE.Vector2(s0, aptH)]);
+        for (const { c: oc, o, base: fb, t } of flatOpenings) {
+          const along = (oc.x - a.x) * u.x + (oc.y - a.y) * u.y;
+          const across = Math.abs((oc.x - a.x) * n.x + (oc.y - a.y) * n.y);
+          if (across > t + 0.6 || along - o.width / 2 < s0 - 0.01 || along + o.width / 2 > s1 + 0.01) continue;
+          const y0 = fb + o.sill + 0.01;
+          const y1 = Math.min(aptH - 0.02, fb + o.sill + o.height);
+          shape.holes.push(new THREE.Path([new THREE.Vector2(along - o.width / 2, y0), new THREE.Vector2(along - o.width / 2, y1), new THREE.Vector2(along + o.width / 2, y1), new THREE.Vector2(along + o.width / 2, y0)]));
+        }
+        const g = new THREE.ShapeGeometry(shape);
+        const pos = g.attributes.position;
+        for (let k = 0; k < pos.count; k++) {
+          const sv = pos.getX(k);
+          const hv = pos.getY(k);
+          pos.setXYZ(k, a.x + u.x * sv + n.x * lift, hv, a.y + u.y * sv + n.y * lift);
+        }
+        g.computeVertexNormals();
+        this.batch(`skin-${color}`, skinMat, g, true);
+      }
     }
     // Hall floor; ceiling and light only while walking.
     const hallFloor = this.mat('hall-floor', () => new THREE.MeshStandardMaterial({ color: '#c9c2b6', roughness: 0.8 }));
@@ -501,7 +670,12 @@ export class SiteEnvironment {
       this.batch('hall-floor', hallFloor, g, false);
     }
     this.flush();
+    // Real windows like the flat's, on every storey of the building (see hostWindows).
+    const wins = this.hostWindows(edges, flatOpenings, { elevation, aptH, top: top - roofHeight(pts, b) });
+    this.target = this.surroundings;
+    for (const w of wins) if (w.y < elevation) this.addWindow(w);
     this.target = this.hostUpper;
+    for (const w of wins) if (w.y >= elevation) this.addWindow(w);
     for (const poly of hall) {
       const shape = new THREE.Shape(poly[0].map(([x, y]) => new THREE.Vector2(x, -y)));
       const g = new THREE.ShapeGeometry(shape);
@@ -514,7 +688,7 @@ export class SiteEnvironment {
       this.hostUpper.add(l);
     }
     // Above the flat.
-    if (top - (elevation + aptH) > 0.8) this.building(pts, { ...b, height: top }, { base: elevation + aptH });
+    if (top - (elevation + aptH) > 0.8) this.building(pts, { ...b, height: top }, { base: elevation + aptH, plain: true });
     this.flush();
     this.target = this.surroundings;
     this.hostBand.position.y = elevation;
@@ -524,12 +698,101 @@ export class SiteEnvironment {
     return { elevation, walls, bounds: holeBounds };
   }
 
-  private facade(pts: Vec2[], b: Surroundings['buildings'][number]) {
+  /**
+   * Windows of the host building, all shaped like the flat's: above and below the flat exactly
+   * over its own windows (storeys stack), elsewhere in a regular row with the flat's usual
+   * window size and spacing. `top` is where the walls end (under any roof).
+   */
+  private hostWindows(edges: FacadeEdge[], openings: { c: Vec2; o: Floor['openings'][number]; base: number; t: number }[], h: { elevation: number; aptH: number; top: number }) {
+    type Col = { along: number; w: number; h: number; sill: number };
+    // The flat's windows on each facade edge (storey-relative sill).
+    const cols = edges.map((e) => {
+      const res: Col[] = [];
+      for (const { c, o, t } of openings) {
+        const along = (c.x - e.a.x) * e.u.x + (c.y - e.a.y) * e.u.y;
+        const across = Math.abs((c.x - e.a.x) * e.n.x + (c.y - e.a.y) * e.n.y);
+        if (across > t + 0.6 || !e.spans.some(([r0, r1]) => along > r0 - 0.3 && along < r1 + 0.3)) continue;
+        if (res.some((r) => Math.abs(r.along - along) < (r.w + o.width) / 2)) continue; // already one from a lower flat storey
+        res.push({ along, w: o.width, h: o.height, sill: o.sill });
+      }
+      return res.sort((p, q) => p.along - q.along);
+    });
+    // The flat's usual window: most frequent size among its facade windows (doors only as fallback).
+    const all = cols.flat();
+    const plainWins = all.filter((c) => c.sill > 0.3);
+    const pool = plainWins.length ? plainWins : all;
+    const keyOf = (c: Col) => `${c.w.toFixed(2)}x${c.h.toFixed(2)}x${c.sill.toFixed(2)}`;
+    const freq = new Map<string, number>();
+    for (const c of pool) freq.set(keyOf(c), (freq.get(keyOf(c)) ?? 0) + 1);
+    const usual = pool.sort((p, q) => (freq.get(keyOf(q)) ?? 0) - (freq.get(keyOf(p)) ?? 0))[0] ?? { along: 0, w: 1.2, h: 1.4, sill: 0.9 };
+    const gaps: number[] = [];
+    for (const cs of cols) for (let i = 1; i < cs.length; i++) gaps.push(cs[i].along - cs[i - 1].along);
+    gaps.sort((p, q) => p - q);
+    const bay = Math.min(6, Math.max(usual.w + 0.8, gaps.length ? gaps[Math.floor(gaps.length / 2)] : usual.w + 1.4));
+
+    const flatFrom = Math.round(h.elevation / STOREY_H);
+    const flatTo = flatFrom + Math.round(h.aptH / STOREY_H);
+    const storeys = Math.floor((h.top + 0.01) / STOREY_H);
+    const out: { pos: Vec2; n: Vec2; u: Vec2; y: number; w: number; h: number }[] = [];
+    edges.forEach((e, i) => {
+      const flatCols = cols[i];
+      // Regular row, lined up with the flat's windows where it has some on this edge.
+      const blocked = (s: number, w: number) => e.spans.some(([r0, r1]) => s + w / 2 > r0 - 0.5 && s - w / 2 < r1 + 0.5);
+      const regular: number[] = [];
+      const margin = 0.6 + usual.w / 2;
+      if (e.len >= usual.w + 1.2) {
+        const phase = flatCols.length ? flatCols[0].along : e.len / 2;
+        for (let s = phase - Math.floor((phase - margin) / bay) * bay; s <= e.len - margin + 1e-6; s += bay) if (s >= margin - 1e-6 && !blocked(s, usual.w)) regular.push(s);
+      }
+      for (let k = 0; k < storeys; k++) {
+        const y = k * STOREY_H;
+        const inFlat = k >= flatFrom && k < flatTo;
+        const put = (s: number, c: Pick<Col, 'w' | 'h' | 'sill'>) => {
+          if (y + c.sill + c.h > h.top - 0.15) return;
+          out.push({ pos: { x: e.a.x + e.u.x * s, y: e.a.y + e.u.y * s }, n: e.n, u: e.u, y: y + c.sill, w: c.w, h: c.h });
+        };
+        for (const s of regular) put(s, usual);
+        if (!inFlat) for (const c of flatCols) put(c.along, k === 0 && c.sill < 0.3 ? usual : c);
+      }
+    });
+    return out;
+  }
+
+  private addWindow(w: { pos: Vec2; n: Vec2; u: Vec2; y: number; w: number; h: number }) {
+    const key = `win-${w.w.toFixed(2)}x${w.h.toFixed(2)}`;
+    const mat = this.mat(key, () => new THREE.MeshStandardMaterial({ map: windowTexture(w.w, w.h), roughness: 0.4, metalness: 0.05, side: THREE.DoubleSide }));
+    const off = 0.03;
+    const x0 = w.pos.x - (w.u.x * w.w) / 2 + w.n.x * off;
+    const z0 = w.pos.y - (w.u.y * w.w) / 2 + w.n.y * off;
+    const x1 = w.pos.x + (w.u.x * w.w) / 2 + w.n.x * off;
+    const z1 = w.pos.y + (w.u.y * w.w) / 2 + w.n.y * off;
+    const y0 = w.y - 0.08;
+    const y1 = w.y + w.h;
+    // Facing outwards (counter-clockwise seen from outside).
+    const flip = w.u.x * w.n.y - w.u.y * w.n.x > 0;
+    const A = [x0, y0, z0];
+    const B = [x1, y0, z1];
+    const C = [x1, y1, z1];
+    const D = [x0, y1, z0];
+    const tri = flip ? [A, C, B, A, D, C] : [A, B, C, A, C, D];
+    const uvA = [0, 0];
+    const uvB = [1, 0];
+    const uvC = [1, 1];
+    const uvD = [0, 1];
+    const uvs = flip ? [uvA, uvC, uvB, uvA, uvD, uvC] : [uvA, uvB, uvC, uvA, uvC, uvD];
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(tri.flat(), 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs.flat(), 2));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(Array(6).fill([w.n.x, 0, w.n.y]).flat(), 3));
+    this.batch(key, mat, g, false);
+  }
+
+  private facade(pts: Vec2[], b: Surroundings['buildings'][number], plain = false) {
     const seed = Math.abs(Math.round(pts[0].x * 7 + pts[0].y * 13)) % PLASTER.length;
     const color = b.color && /^#/.test(b.color) ? b.color : PLASTER[seed];
-    const key = `${color}-${seed % 3}`;
-    const wall = this.mat(`facade-${key}`, () => new THREE.MeshStandardMaterial({ map: facadeTexture(color, seed + 3), roughness: 0.92 }));
-    return { wall, key };
+    const key = `${color}-${seed % 3}${plain ? '-plain' : ''}`;
+    const wall = this.mat(`facade-${key}`, () => new THREE.MeshStandardMaterial({ map: plain ? plainFacadeTexture(color, seed + 3) : facadeTexture(color, seed + 3), roughness: 0.92 }));
+    return { wall, key, color };
   }
 
   /** A flat band along a polyline (roads, paths). */
@@ -569,21 +832,22 @@ export class SiteEnvironment {
     this.batch(`ribbon-${key}`, mat, geo, false, layer);
   }
 
-  private building(pts: Vec2[], b: Surroundings['buildings'][number], opts: { base?: number; noRoof?: boolean } = {}) {
+  private building(pts: Vec2[], b: Surroundings['buildings'][number], opts: { base?: number; noRoof?: boolean; plain?: boolean } = {}) {
     const base = opts.base ?? 0;
-    const { wall, key } = this.facade(pts, b);
+    const { wall, key } = this.facade(pts, b, opts.plain);
     const roofFlat = this.mat('roof-flat', () => new THREE.MeshStandardMaterial({ color: '#9b958d', roughness: 0.95 }));
     const roofTiles = this.mat('roof-tiles', () => new THREE.MeshStandardMaterial({ color: '#8f4f3a', roughness: 0.85 }));
     const plinth = this.mat('plinth', () => new THREE.MeshStandardMaterial({ color: '#8d8780', roughness: 0.95 }));
 
     const pitched = b.roof === 'pitched' && pts.length <= 12 && !opts.noRoof;
-    const roofH = pitched ? Math.min(4, Math.max(1.5, Math.sqrt(Math.abs(areaOf(pts))) * 0.35)) : 0;
+    const roofH = roofHeight(pts, b, opts.noRoof);
     const wallH = Math.max(base + 0.5, base ? b.height - roofH : Math.max(2.5, b.height - roofH));
     const shape = new THREE.Shape(pts.map((q) => new THREE.Vector2(q.x, -q.y)));
     const geo = new THREE.ExtrudeGeometry(shape, { depth: wallH - base, bevelEnabled: false });
     geo.rotateX(-Math.PI / 2);
     if (base) geo.translate(0, base, 0);
     const [caps, sides] = splitGroups(geo);
+    shiftV(sides, base);
     this.batch(pitched ? 'roof-tiles' : 'roof-flat', pitched ? roofTiles : roofFlat, caps, true);
     this.batch(`facade-${key}`, wall, sides, true);
     if (base) {
@@ -692,12 +956,38 @@ export class SiteEnvironment {
     }
   }
 
-  /** Walking shows the whole host building; the 3D view cuts it open above the flat. */
+  private cutOpen = true;
+  private cameraY = Infinity;
+
+  /** Walking shows the whole host building. */
   setWalking(w: boolean) {
     this.walking = w;
-    this.hostUpper.visible = w;
-    this.hostBand.scale.y = w || !this.bandHeight ? 1 : Math.min(1, 1.1 / this.bandHeight);
+    this.applyCut();
     this.onChange();
+  }
+
+  /**
+   * 3D view of a flat: the storeys above stay in place while the camera is level with or below
+   * them, and are taken away (the flat's storey cut open) as soon as one looks in from above.
+   * `y` is the camera height above the flat's floor. Returns true when the view changed.
+   */
+  viewFrom(y: number): boolean {
+    this.cameraY = y;
+    const before = this.cutOpen;
+    this.applyCut();
+    return before !== this.cutOpen;
+  }
+
+  /** A host building stands whole around the flat (seen from the side). */
+  get closed() {
+    return !!this.bandHeight && !this.walking && !this.cutOpen;
+  }
+
+  private applyCut() {
+    const above = this.cameraY > this.bandHeight + 0.6;
+    this.cutOpen = !this.walking && !!this.bandHeight && above;
+    this.hostUpper.visible = !this.cutOpen;
+    this.hostBand.scale.y = this.cutOpen ? Math.min(1, 1.1 / this.bandHeight) : 1;
   }
 
   private report(p: PlacementInfo, requested: Plot) {

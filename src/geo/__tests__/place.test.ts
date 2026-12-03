@@ -46,6 +46,20 @@ describe('placeProperty', () => {
     const host = hosts.find((h) => pointInPolygon(toWorld({ x: 5, y: 3.7 }), h))!;
     expect(host).toBeTruthy();
     for (const room of project.floors[0].rooms) for (const p of room.points) expect(pointInPolygon(toWorld(p), host)).toBe(true);
+    // Flush with the facade: windows of the flat open straight onto the outside.
+    const f0 = project.floors[0];
+    let onFacade = 0;
+    for (const o of f0.openings) {
+      if (o.kind !== 'window') continue;
+      const w = f0.walls.find((x) => x.id === o.wallId)!;
+      const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+      const c = { x: w.a.x + ((w.b.x - w.a.x) / L) * o.offset, y: w.a.y + ((w.b.y - w.a.y) / L) * o.offset };
+      const n = { x: -(w.b.y - w.a.y) / L, y: (w.b.x - w.a.x) / L };
+      const d = w.thickness / 2 + 0.3;
+      const out = [toWorld({ x: c.x + n.x * d, y: c.y + n.y * d }), toWorld({ x: c.x - n.x * d, y: c.y - n.y * d })];
+      if (out.some((q) => !pointInPolygon(q, host))) onFacade++;
+    }
+    expect(onFacade).toBeGreaterThanOrEqual(2);
   });
 
   it('replaces a comparable house near the address', () => {
