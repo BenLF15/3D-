@@ -40,10 +40,12 @@ interface Props {
   open: boolean;
   onOpen(o: boolean): void;
   compact?: boolean;
+  lightMode: 'auto' | 'on' | 'off';
+  onLightMode(m: 'auto' | 'on' | 'off'): void;
 }
 
 /** Drag through the day and the year to see light, shadows and sky change. */
-export function SunControl({ day, hour, onDay, onHour, lat, lon, approximate, open, onOpen, compact }: Props) {
+export function SunControl({ day, hour, onDay, onHour, lat, lon, approximate, open, onOpen, compact, lightMode, onLightMode }: Props) {
   const year = new Date().getFullYear();
   const [playing, setPlaying] = useState<null | 'day' | 'year'>(null);
   const hourRef = useRef(hour);
@@ -178,6 +180,22 @@ export function SunControl({ day, hour, onDay, onHour, lat, lon, approximate, op
         </div>
       </div>
 
+      <div className="row small light-row">
+        <span>Licht innen</span>
+        <div className="segmented">
+          {(
+            [
+              ['auto', 'Auto'],
+              ['on', 'An'],
+              ['off', 'Aus'],
+            ] as const
+          ).map(([k, l]) => (
+            <button key={k} aria-pressed={lightMode === k} onClick={() => onLightMode(k)}>
+              {l}
+            </button>
+          ))}
+        </div>
+      </div>
       <div className="row small muted">
         <span>Sonnenhöhe {Math.round(sun.elevation)}°</span>
         <span>Richtung {['N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW'][Math.round(sun.azimuth / 45) % 8]}</span>

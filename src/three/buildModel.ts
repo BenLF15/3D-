@@ -1,10 +1,11 @@
 import * as THREE from 'three';
-import { SLAB, centroid, clampOpening, floorElevation, pointInPolygon, wallDir, wallLength, wallNormal, wallSegments, type WallSegment } from '../model/geometry';
+import { SLAB, centroid, clampOpening, floorElevation, pointInPolygon, polygonArea, wallDir, wallLength, wallNormal, wallSegments, type WallSegment } from '../model/geometry';
 import type { Furniture, Project, Vec2, Wall } from '../model/types';
 import { buildFurniture } from './furniture3d';
 import { floorMat, glassMat, stdMat } from './materials';
 
 const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+const fixtureGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.04, 24);
 
 export interface WallEntry {
   wall: Wall;
@@ -28,8 +29,19 @@ export interface Storey {
   height: number;
 }
 
+/** A light whose strength follows the time of day (see Viewer3D.applyLighting). */
+export interface TimedLight {
+  light: THREE.PointLight;
+  /** ceiling: room light, lamp: floor/pendant lamp, window: daylight coming in through a window */
+  kind: 'ceiling' | 'lamp' | 'window';
+  base: number;
+}
+
 export interface BuiltModel {
   root: THREE.Group;
+  lights: TimedLight[];
+  /** Shared emissive material of the ceiling light fixtures. */
+  fixtureMat: THREE.MeshStandardMaterial;
   storeys: Storey[];
   walls: WallEntry[];
   floors: THREE.Mesh[];
@@ -55,6 +67,17 @@ function placeAlong(m: THREE.Object3D, w: Wall, from: number, to: number, bottom
   m.rotation.y = -Math.atan2(d.y, d.x);
 }
 
+/** Distance along a ray (unit direction) to a segment, or null if it misses. */
+function raySegment(o: Vec2, d: Vec2, a: Vec2, b: Vec2): number | null {
+  const ex = b.x - a.x;
+  const ey = b.y - a.y;
+  const den = d.x * ey - d.y * ex;
+  if (Math.abs(den) < 1e-9) return null;
+  const t = ((a.x - o.x) * ey - (a.y - o.y) * ex) / den;
+  const u = ((a.x - o.x) * d.y - (a.y - o.y) * d.x) / den;
+  return t > 0 && u >= 0 && u <= 1 ? t : null;
+}
+
 /** Footprint polygon (plan coordinates) of a furniture piece. */
 export function footprint(f: Furniture): Vec2[] {
   const r = (f.rotation * Math.PI) / 180;
@@ -78,6 +101,8 @@ function roomShape(points: Vec2[], holes: Vec2[][], flipY: boolean) {
 export function buildModel(p: Project, dark: boolean): BuiltModel {
   const root = new THREE.Group();
   const storeys: Storey[] = [];
+  const lights: TimedLight[] = [];
+  const fixtureMat = new THREE.MeshStandardMaterial({ color: '#fbf7ef', emissive: '#ffd9a8', emissiveIntensity: 0, roughness: 0.6 });
   const walls: WallEntry[] = [];
   const floors: THREE.Mesh[] = [];
   const ceilings: THREE.Mesh[] = [];
@@ -215,6 +240,54 @@ export function buildModel(p: Project, dark: boolean): BuiltModel {
     g.userData.floor = fi;
     storey.add(g);
     furniture.push(g);
+    g.traverse((o) => {
+      if (o instanceof THREE.PointLight) lights.push({ light: o, kind: 'lamp', base: o.intensity * 4 });
+    });
+  }
+
+  // Interior lighting: a ceiling light per room, and daylight entering through each window.
+  const hasOwnLamp = (r: (typeof fl.rooms)[number]) => fl.furniture.some((f) => f.type === 'pendant' && pointInPolygon({ x: f.x, y: f.y }, r.points));
+  for (const r of fl.rooms) {
+    const area = polygonArea(r.points);
+    if (area < 1.5 || hasOwnLamp(r)) continue;
+    let c = centroid(r.points);
+    if (!pointInPolygon(c, r.points)) c = r.points[0];
+    const l = new THREE.PointLight('#ffd6a8', 0, Math.sqrt(area) * 1.8 + 3, 2);
+    l.position.set(c.x, fl.height - 0.35, c.y);
+    storey.add(l);
+    lights.push({ light: l, kind: 'ceiling', base: 5 + area * 0.45 });
+    const fixture = new THREE.Mesh(fixtureGeo, fixtureMat);
+    fixture.position.set(c.x, fl.height - 0.03, c.y);
+    fixture.visible = false;
+    storey.add(fixture);
+    ceilings.push(fixture);
+  }
+  for (const o of fl.openings) {
+    if (o.kind !== 'window') continue;
+    const w = fl.walls.find((x) => x.id === o.wallId);
+    if (!w) continue;
+    const d = wallDir(w);
+    const n = wallNormal(w);
+    const c = { x: w.a.x + d.x * o.offset, y: w.a.y + d.y * o.offset };
+    const off = w.thickness / 2 + 0.4;
+    const ra = fl.rooms.some((r) => pointInPolygon({ x: c.x + n.x * off, y: c.y + n.y * off }, r.points));
+    const rb = fl.rooms.some((r) => pointInPolygon({ x: c.x - n.x * off, y: c.y - n.y * off }, r.points));
+    if (ra === rb) continue; // not an outer window
+    const dir = ra ? n : { x: -n.x, y: -n.y };
+    // Placed inside the room — at most halfway to the opposite wall — and a bit high,
+    // so it brightens the room without a hot spot.
+    const start = { x: c.x + dir.x * (w.thickness / 2 + 0.05), y: c.y + dir.y * (w.thickness / 2 + 0.05) };
+    let free = 3;
+    for (const other of fl.walls) {
+      if (other === w) continue;
+      const t = raySegment(start, dir, other.a, other.b);
+      if (t !== null) free = Math.min(free, t - other.thickness / 2);
+    }
+    const inset = Math.max(0.3, Math.min(1.4, free * 0.45));
+    const l = new THREE.PointLight('#eef4ff', 0, 8, 1.6);
+    l.position.set(start.x + dir.x * inset, Math.min(fl.height - 0.3, o.sill + o.height * 0.8), start.y + dir.y * inset);
+    storey.add(l);
+    lights.push({ light: l, kind: 'window', base: o.width * o.height * 1.7 });
   }
   });
 
@@ -223,7 +296,7 @@ export function buildModel(p: Project, dark: boolean): BuiltModel {
   for (const o of [...floors, ...walls.map((w) => w.group), ...furniture]) box.expandByObject(o);
   const center = box.isEmpty() ? new THREE.Vector3() : box.getCenter(new THREE.Vector3());
   const radius = box.isEmpty() ? 5 : Math.max(2, box.getSize(new THREE.Vector3()).length() / 2);
-  return { root, storeys, walls, floors, ceilings, furniture, center, radius, height: maxTop || 2.6 };
+  return { root, lights, fixtureMat, storeys, walls, floors, ceilings, furniture, center, radius, height: maxTop || 2.6 };
 }
 
 /**
