@@ -31,6 +31,8 @@ export interface PlacementInfo {
   plot: Plot | null;
   /** Walls of the hall/stairwell around a flat (for collisions). */
   walls: { a: Vec2; b: Vec2 }[];
+  /** Openings of the flat that would look into the inside of the host building (drawn as wall). */
+  blind?: string[];
 }
 
 // ---------------------------------------------------------------- procedural textures
@@ -443,7 +445,7 @@ export class SiteEnvironment {
     let info: PlacementInfo;
     if (hostIdx >= 0) {
       const h = this.hostBuilding(plans[hostIdx], data.buildings[hostIdx], floors, site.level ?? 1);
-      info = { mode: 'flat', offsetY: -h.elevation, walkBounds: h.bounds, plot: null, walls: h.walls };
+      info = { mode: 'flat', offsetY: -h.elevation, walkBounds: h.bounds, plot: null, walls: h.walls, blind: h.blind };
       this.surroundings.position.y = -h.elevation;
     } else {
       // House: the plot takes the free space around it, up to neighbours and streets.
@@ -540,6 +542,28 @@ export class SiteEnvironment {
         hall = [];
       }
     }
+    // A real flat only has windows on the outside: openings whose outside lies within the
+    // building (not the hall in front of the door) are closed up.
+    const blind: string[] = [];
+    const hallRings = hall.map((poly) => poly[0].map(([x, y]) => ({ x, y })));
+    for (const f of floors) {
+      const roomAt = (q: Vec2) => f.rooms.some((r) => pointInPolygon(q, r.points));
+      for (const o of f.openings) {
+        const w = f.walls.find((x) => x.id === o.wallId);
+        if (!w) continue;
+        const d = wallDir(w);
+        const n = wallNormal(w);
+        const c = { x: w.a.x + d.x * o.offset, y: w.a.y + d.y * o.offset };
+        const off = w.thickness / 2 + 0.3;
+        const pa = { x: c.x + n.x * off, y: c.y + n.y * off };
+        const pb = { x: c.x - n.x * off, y: c.y - n.y * off };
+        const ia = roomAt(pa);
+        if (ia === roomAt(pb)) continue; // between two rooms
+        const q = ia ? pb : pa;
+        if (o.kind === 'door' && hallRings.some((r) => pointInPolygon(q, r))) continue; // the front door
+        if (pointInPolygon(q, pts) && !hallRings.some((r) => pointInPolygon(q, r))) blind.push(o.id);
+      }
+    }
     let band: MultiPolygon = [host];
     let hole: MultiPolygon = [];
     try {
@@ -591,7 +615,7 @@ export class SiteEnvironment {
     for (const f of floors) {
       for (const o of f.openings) {
         const w = f.walls.find((x) => x.id === o.wallId);
-        if (!w) continue;
+        if (!w || blind.includes(o.id)) continue;
         const d = wallDir(w);
         flatOpenings.push({ c: { x: w.a.x + d.x * o.offset, y: w.a.y + d.y * o.offset }, o, base, t: w.thickness });
       }
@@ -695,7 +719,7 @@ export class SiteEnvironment {
     this.bandHeight = aptH;
 
     const holeBounds = boundsOf(hole.flatMap((poly) => poly[0].map(([x, y]) => ({ x, y })))) ?? { minX: -5, minY: -5, maxX: 5, maxY: 5 };
-    return { elevation, walls, bounds: holeBounds };
+    return { elevation, walls, bounds: holeBounds, blind };
   }
 
   /**
@@ -760,7 +784,7 @@ export class SiteEnvironment {
 
   private addWindow(w: { pos: Vec2; n: Vec2; u: Vec2; y: number; w: number; h: number }) {
     const key = `win-${w.w.toFixed(2)}x${w.h.toFixed(2)}`;
-    const mat = this.mat(key, () => new THREE.MeshStandardMaterial({ map: windowTexture(w.w, w.h), roughness: 0.4, metalness: 0.05, side: THREE.DoubleSide }));
+    const mat = this.mat(key, () => new THREE.MeshStandardMaterial({ map: windowTexture(w.w, w.h), roughness: 0.4, metalness: 0.05 }));
     const off = 0.03;
     const x0 = w.pos.x - (w.u.x * w.w) / 2 + w.n.x * off;
     const z0 = w.pos.y - (w.u.y * w.w) / 2 + w.n.y * off;
@@ -769,7 +793,7 @@ export class SiteEnvironment {
     const y0 = w.y - 0.08;
     const y1 = w.y + w.h;
     // Facing outwards (counter-clockwise seen from outside).
-    const flip = w.u.x * w.n.y - w.u.y * w.n.x > 0;
+    const flip = w.u.x * w.n.y - w.u.y * w.n.x < 0;
     const A = [x0, y0, z0];
     const B = [x1, y0, z1];
     const C = [x1, y1, z1];

@@ -90,6 +90,8 @@ export function Viewer3D() {
   const [envStatus, setEnvStatus] = useState<SurroundingsStatus>('off');
   /** Flat inside a real building: walk starts in the hall, no garden. */
   const [inFlat, setInFlat] = useState(false);
+  /** Ids of the flat's openings that are drawn as wall (they would look into the host building). */
+  const [blind, setBlind] = useState('');
   const inFlatRef = useRef(false);
   const extraWalls = useRef<{ a: Vec2; b: Vec2; r: number }[]>([]);
   const [preset, setPreset] = useState<ViewPreset>('persp');
@@ -472,7 +474,10 @@ export function Viewer3D() {
       ctx.scene.remove(ctx.model.root);
       disposeModel(ctx.model);
     }
-    const model = buildModel(project, dark);
+    // A flat inside a real building: windows looking into the building are closed up.
+    const shut = new Set(blind ? blind.split(',') : []);
+    const shown = shut.size ? { ...project, floors: project.floors.map((f) => ({ ...f, openings: f.openings.filter((o) => !shut.has(o.id)) })) } : project;
+    const model = buildModel(shown, dark);
     for (const e of model.walls) {
       const c = prevCuts.get(e.wall.id);
       if (c !== undefined) {
@@ -499,7 +504,7 @@ export function Viewer3D() {
       flyTo('persp', false);
     }
     ctx.dirty = ctx.shadows = true;
-  }, [project, dark]);
+  }, [project, dark, blind]);
 
   // ---------- surroundings: map ground, neighbours, sky and sun ----------
   const site = project.site;
@@ -612,6 +617,7 @@ export function Viewer3D() {
     const flat = info.mode === 'flat';
     inFlatRef.current = flat;
     setInFlat(flat);
+    setBlind((info.blind ?? []).join(','));
     if (!ctx) return;
     const b = info.walkBounds;
     ctx.controls.maxDistance = Math.max(25, Math.hypot(b.maxX - b.minX, b.maxY - b.minY) * 1.4);
