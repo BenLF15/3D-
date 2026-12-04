@@ -52,6 +52,21 @@ function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext2D) => 
 
 const PLASTER = ['#efe6d8', '#e7ddcc', '#f2efe9', '#ded3c4', '#e9d9c3', '#d9d4cc', '#efe2cf', '#e3d6d0'];
 
+/** Distance from a point to a closed outline. */
+function distToOutline(p: Vec2, pts: Vec2[]) {
+  let best = Infinity;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const l2 = dx * dx + dy * dy || 1;
+    const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2));
+    best = Math.min(best, Math.hypot(a.x + t * dx - p.x, a.y + t * dy - p.y));
+  }
+  return best;
+}
+
 /** One outline edge of the host building: start, direction, outward normal, stretches in front of the flat. */
 interface FacadeEdge {
   a: Vec2;
@@ -521,6 +536,25 @@ export class SiteEnvironment {
           { x: c.x - n.x * t, y: c.y - n.y * t },
           { x: a.x - n.x * t, y: a.y - n.y * t },
         ])]);
+        // An outer wall close to the facade: open the building up to the facade line, so no
+        // strip of the building stands in front of the flat's windows (OSM outlines are not
+        // always exactly where the plan's wall is).
+        const mid = { x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 };
+        const room = (q: Vec2) => f.rooms.some((r) => pointInPolygon(q, r.points));
+        const side = (k: number) => ({ x: mid.x + n.x * k, y: mid.y + n.y * k });
+        const plus = room(side(t + 0.3));
+        if (plus !== room(side(-(t + 0.3)))) {
+          const sg = plus ? -1 : 1;
+          if (!pointInPolygon(side(sg * (t + 1.2)), pts)) {
+            const o = { x: n.x * sg, y: n.y * sg };
+            cut.push([ringOf([
+              { x: a.x + o.x * t, y: a.y + o.y * t },
+              { x: c.x + o.x * t, y: c.y + o.y * t },
+              { x: c.x + o.x * (t + 1.3), y: c.y + o.y * (t + 1.3) },
+              { x: a.x + o.x * (t + 1.3), y: a.y + o.y * (t + 1.3) },
+            ])]);
+          }
+        }
       }
     }
     const e = findEntrance(floors[0]);
@@ -561,6 +595,8 @@ export class SiteEnvironment {
         if (ia === roomAt(pb)) continue; // between two rooms
         const q = ia ? pb : pa;
         if (o.kind === 'door' && hallRings.some((r) => pointInPolygon(q, r))) continue; // the front door
+        // Near the facade (within about a metre) it is a real outer window and stays.
+        if (distToOutline(c, pts) < w.thickness / 2 + 1.3) continue;
         if (pointInPolygon(q, pts) && !hallRings.some((r) => pointInPolygon(q, r))) blind.push(o.id);
       }
     }
@@ -668,7 +704,7 @@ export class SiteEnvironment {
         for (const { c: oc, o, base: fb, t } of flatOpenings) {
           const along = (oc.x - a.x) * u.x + (oc.y - a.y) * u.y;
           const across = Math.abs((oc.x - a.x) * n.x + (oc.y - a.y) * n.y);
-          if (across > t + 0.6 || along - o.width / 2 < s0 - 0.01 || along + o.width / 2 > s1 + 0.01) continue;
+          if (across > t + 1.4 || along - o.width / 2 < s0 - 0.01 || along + o.width / 2 > s1 + 0.01) continue;
           const y0 = fb + o.sill + 0.01;
           const y1 = Math.min(aptH - 0.02, fb + o.sill + o.height);
           shape.holes.push(new THREE.Path([new THREE.Vector2(along - o.width / 2, y0), new THREE.Vector2(along - o.width / 2, y1), new THREE.Vector2(along + o.width / 2, y1), new THREE.Vector2(along + o.width / 2, y0)]));
@@ -735,7 +771,7 @@ export class SiteEnvironment {
       for (const { c, o, t } of openings) {
         const along = (c.x - e.a.x) * e.u.x + (c.y - e.a.y) * e.u.y;
         const across = Math.abs((c.x - e.a.x) * e.n.x + (c.y - e.a.y) * e.n.y);
-        if (across > t + 0.6 || !e.spans.some(([r0, r1]) => along > r0 - 0.3 && along < r1 + 0.3)) continue;
+        if (across > t + 1.4 || !e.spans.some(([r0, r1]) => along > r0 - 0.3 && along < r1 + 0.3)) continue;
         if (res.some((r) => Math.abs(r.along - along) < (r.w + o.width) / 2)) continue; // already one from a lower flat storey
         res.push({ along, w: o.width, h: o.height, sill: o.sill });
       }
