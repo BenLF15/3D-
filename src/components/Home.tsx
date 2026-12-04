@@ -132,7 +132,14 @@ export function Home() {
                 <br />
                 <span className="x-grad">bevor es existiert.</span>
               </h1>
-              <p>Grundriss zeichnen oder per KI erkennen, einrichten, in Kino-Grafik ansehen, als Video teilen und mit Katze Mia durch die Räume spazieren.</p>
+              <p>Grundriss zeichnen oder per KI erkennen, einrichten, in Kino-Grafik ansehen, als Video teilen – und dann mit Katze Mia auf Sternejagd durch die eigenen Räume.</p>
+              <div className="x-pills" aria-label="Neu in HomeStudio X">
+                {['✨ Kino-Grafik', '🎬 Rundflug-Video', '⭐ Schatzsuche', '🐈 Katze Mia', '🌧️ Regen & ❄️ Schnee', '🌙 Glühwürmchen'].map((t, i) => (
+                  <span key={t} style={{ animationDelay: `${0.25 + i * 0.07}s` }}>
+                    {t}
+                  </span>
+                ))}
+              </div>
               {hero && (
                 <button className="btn primary x-cta" onClick={() => navigate(`/p/${hero.id}`)}>
                   <Icon name="play" /> „{hero.name}“ weiterplanen

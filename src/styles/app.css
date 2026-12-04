@@ -1896,3 +1896,177 @@ a.btn {
   .x-hero-text, .start-card, .x-hero-3d, .x-video { animation: none; }
   .x-grad { animation: none; }
 }
+
+/* ---------- HomeStudio X: star hunt ---------- */
+.x-hunt {
+  position: absolute;
+  z-index: 7;
+  left: 16px;
+  top: 16px;
+  max-width: min(340px, calc(100% - 32px));
+  padding: 10px 14px;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  border: 1px solid color-mix(in srgb, #ffc531 45%, var(--line));
+  box-shadow: 0 10px 40px -12px rgba(255, 170, 0, 0.45), var(--glow, none);
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  animation: x-rise 0.4s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+}
+.x-hunt-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.x-hunt-row b {
+  font-size: 18px;
+}
+.x-hunt-time {
+  margin-left: auto;
+  font-family: var(--mono, ui-monospace, monospace);
+  opacity: 0.8;
+}
+.x-hunt-stars {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px;
+  font-size: 17px;
+  color: color-mix(in srgb, var(--ink) 22%, transparent);
+}
+.x-hunt-stars .on {
+  color: #ffc531;
+  text-shadow: 0 0 10px rgba(255, 190, 40, 0.9);
+  animation: x-pop 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.6) both;
+}
+.x-hunt-hint {
+  margin-top: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  animation: x-fade 0.3s both;
+}
+@keyframes x-pop {
+  0% {
+    transform: scale(0.2) rotate(-90deg);
+  }
+  100% {
+    transform: scale(1) rotate(0);
+  }
+}
+.x-hunt-btn {
+  box-shadow: 0 0 0 1px rgba(255, 197, 49, 0.6), 0 0 22px -4px rgba(255, 180, 30, 0.8);
+}
+.x-hunt-chip {
+  background: linear-gradient(135deg, rgba(255, 197, 49, 0.22), rgba(255, 120, 60, 0.18));
+}
+.x-win {
+  position: absolute;
+  z-index: 30;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(380px, calc(100% - 32px));
+  padding: 26px 24px 22px;
+  text-align: center;
+  border-radius: 26px;
+  background: color-mix(in srgb, var(--surface) 86%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line));
+  box-shadow: 0 30px 90px -20px rgba(0, 0, 0, 0.6), 0 0 60px -10px color-mix(in srgb, var(--accent) 60%, transparent);
+  backdrop-filter: blur(22px) saturate(1.5);
+  -webkit-backdrop-filter: blur(22px) saturate(1.5);
+  animation: x-win-in 0.55s cubic-bezier(0.2, 0.9, 0.3, 1.3) both;
+}
+.x-win h2 {
+  margin: 4px 0 2px;
+  font-size: 22px;
+}
+.x-win-trophy {
+  font-size: 54px;
+  filter: drop-shadow(0 6px 20px rgba(255, 190, 40, 0.7));
+  animation: x-bounce 1.4s ease-in-out infinite;
+}
+.x-win-time {
+  margin: 4px 0;
+  font-size: 40px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.x-win-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  margin-top: 14px;
+}
+@keyframes x-win-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -40%) scale(0.85);
+  }
+}
+@keyframes x-bounce {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-4deg);
+  }
+  50% {
+    transform: translateY(-8px) rotate(4deg);
+  }
+}
+.x-confetti {
+  position: absolute;
+  inset: 0;
+  z-index: 29;
+  overflow: hidden;
+  pointer-events: none;
+}
+.x-confetti span {
+  position: absolute;
+  top: -20px;
+  border-radius: 2px;
+  animation: x-confetti-fall linear forwards;
+}
+@keyframes x-confetti-fall {
+  0% {
+    transform: translate(0, 0) rotate(0);
+    opacity: 1;
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate(var(--drift), 105vh) rotate(var(--rot));
+    opacity: 0;
+  }
+}
+@media (max-width: 860px) {
+  .x-hunt {
+    top: 108px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .x-confetti {
+    display: none;
+  }
+  .x-win-trophy {
+    animation: none;
+  }
+}
+.x-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0 20px;
+}
+.x-pills span {
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  animation: x-rise 0.5s both;
+}

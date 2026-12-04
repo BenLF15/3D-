@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -17,6 +17,8 @@ import { stairsAt } from '../model/stairs';
 import { findEntrance } from '../model/entrance';
 import { Cinema } from '../three/cinema';
 import { Cat } from '../three/cat';
+import { Atmosphere, type Weather } from '../three/atmosphere';
+import { TreasureHunt, type HuntStar } from '../three/treasure';
 import { sound } from '../fx/sound';
 
 export type ViewPreset = 'persp' | 'top' | 'front' | 'side';
@@ -54,6 +56,8 @@ interface Ctx {
   tour: { speed: number } | null;
   /** Walked distance (for head bob and footsteps). */
   stride: number;
+  atmo: Atmosphere;
+  hunt: TreasureHunt;
 }
 
 function cssVar(name: string, fallback: string) {
@@ -150,6 +154,21 @@ export function Viewer3D() {
   const [recording, setRecording] = useState<null | number>(null);
   /** Floor sound under the walker, from the room name. */
   const surfaceRef = useRef<'wood' | 'tiles' | 'outside'>('wood');
+  const [weather, setWeatherState] = useState<Weather>(() => {
+    try {
+      const w = localStorage.getItem('hsx.weather');
+      return w === 'rain' || w === 'snow' ? w : 'clear';
+    } catch {
+      return 'clear';
+    }
+  });
+  const weatherRef = useRef(weather);
+  weatherRef.current = weather;
+  /** Star hunt progress (null: no hunt running). */
+  const [hunt, setHunt] = useState<{ total: number; found: number; t0: number; time: number | null; best: number | null; record: boolean } | null>(null);
+  const [huntHint, setHuntHint] = useState<string | null>(null);
+  const huntEvents = useRef<{ pick(s: HuntStar, found: number, total: number): void; near(d: number, s: HuntStar | null): void }>({ pick() {}, near() {} });
+  const pendingHunt = useRef(false);
 
   // ---------- one-time setup ----------
   useEffect(() => {
@@ -228,13 +247,16 @@ export function Viewer3D() {
       cat: new Cat(),
       tour: null,
       stride: 0,
+      atmo: new Atmosphere(mobile),
+      hunt: new TreasureHunt(),
     };
     try {
       ctx.fx = new Cinema(renderer, scene, camera);
     } catch {
       ctx.fx = null;
     }
-    scene.add(ctx.cat.root);
+    scene.add(ctx.cat.root, ctx.atmo.root, ctx.hunt.root);
+    ctx.atmo.setWeather(weatherRef.current, camera.position);
     ctxRef.current = ctx;
     controls.addEventListener('change', () => (ctx.dirty = true));
 
@@ -335,6 +357,7 @@ export function Viewer3D() {
     const lastWalk = new THREE.Vector3();
     let bobAmp = 0;
     let slow = 0;
+    const weatherCenter = new THREE.Vector3();
 
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
@@ -440,6 +463,13 @@ export function Viewer3D() {
           ctx.cat.update(dt, w.pos, w.yaw, w.eyeY - EYE, now, free);
         }
         camera.rotation.set(w.pitch, w.yaw, 0, 'YXZ');
+        // Star hunt.
+        if (ctx.hunt.active) {
+          ctx.hunt.root.visible = true;
+          const res = ctx.hunt.update(dt, now, w.pos, w.floor, floorElevation(P, w.floor));
+          for (const s of res.picked) huntEvents.current.pick(s, ctx.hunt.found, ctx.hunt.stars.length);
+          if (now - roomCheck > 250) huntEvents.current.near(res.nearest, res.nearestStar);
+        }
         if (now - roomCheck > 250) {
           roomCheck = now;
           const r = st ? null : P.floors[w.floor].rooms.find((q) => pointInPolygon({ x: w.pos.x, y: w.pos.z }, q.points));
@@ -448,6 +478,7 @@ export function Viewer3D() {
         }
       } else {
         ctx.cat.root.visible = false;
+        ctx.hunt.root.visible = false;
         if (ctx.tour && !ctx.tween) {
           // Camera flight: circle around the target, slowly rising and sinking.
           const t = ctx.controls.target;
@@ -521,6 +552,12 @@ export function Viewer3D() {
         }
       }
 
+      // Weather and fireflies.
+      ctx.atmo.groundY = ctx.ground.position.y;
+      // The weather box sits around what you look at (in orbit view: towards the target).
+      ctx.atmo.update(dt, now, walking ? camera.position : weatherCenter.lerpVectors(camera.position, controls.target, 0.7));
+      if (ctx.atmo.animating) ctx.dirty = true;
+
       if (ctx.selBox) ctx.selBox.update();
       if (ctx.dirty || walking) {
         if (ctx.shadows) {
@@ -546,6 +583,9 @@ export function Viewer3D() {
       controls.dispose();
       ctx.fx?.dispose();
       ctx.cat.dispose();
+      ctx.atmo.dispose();
+      ctx.hunt.dispose();
+      sound.weather('clear');
       disposeModel(ctx.model);
       ctx.env.dispose();
       env.dispose();
@@ -627,13 +667,18 @@ export function Viewer3D() {
       const d = dateFor(new Date().getFullYear(), Math.round(sunRef.current.day), sunRef.current.hour);
       const el = ctx.env.applySun(d, s, ctx.sun, model.center, r * 1.6 + 12);
       const day = Math.max(0, Math.min(1, (el + 3) / 15));
+      const wx = weatherRef.current;
+      // Clouds: rain dims the sun most, snow a little less (and brightens the sky light).
+      const wf = wx === 'rain' ? 0.25 : wx === 'snow' ? 0.5 : 1;
       ctx.scene.background = null;
-      ctx.sun.intensity = el > 0 ? 2.4 * Math.min(1, el / 12) : 0;
-      ctx.hemi.intensity = 0.12 + 0.5 * day;
-      ctx.scene.environmentIntensity = 0.15 + 0.6 * day;
-      ctx.renderer.toneMappingExposure = 0.75 + 0.3 * day;
+      ctx.sun.intensity = (el > 0 ? 2.4 * Math.min(1, el / 12) : 0) * wf;
+      ctx.hemi.intensity = (0.12 + 0.5 * day) * (wx === 'clear' ? 1 : wx === 'snow' ? 1.25 : 0.85);
+      ctx.scene.environmentIntensity = (0.15 + 0.6 * day) * (wx === 'rain' ? 0.65 : 1);
+      ctx.renderer.toneMappingExposure = (0.75 + 0.3 * day) * (wx === 'rain' ? 0.88 : 1);
       const horizon = new THREE.Color().setHSL(0.58, 0.25 * day, 0.08 + 0.72 * day);
-      ctx.scene.fog = new THREE.Fog(horizon, 140, 380);
+      if (wx !== 'clear') horizon.lerp(new THREE.Color().setHSL(0.6, 0.06, 0.1 + 0.55 * day), 0.7);
+      ctx.scene.fog = wx === 'rain' ? new THREE.Fog(horizon, 25, 190) : wx === 'snow' ? new THREE.Fog(horizon, 30, 220) : new THREE.Fog(horizon, 140, 380);
+      ctx.atmo.setNight(1 - day);
       (ctx.ground.material as THREE.MeshStandardMaterial).color = new THREE.Color(P.site && P.site.ground !== 'none' ? '#a3a596' : '#9aa38a').multiplyScalar(0.35 + 0.65 * day);
 
       // Interior: daylight through the windows follows the sun; room lights switch on at dusk.
@@ -659,7 +704,7 @@ export function Viewer3D() {
 
   useEffect(() => {
     applyLighting();
-  }, [site, sunDay, sunHour, lightMode, project.floors, dark]);
+  }, [site, sunDay, sunHour, lightMode, project.floors, dark, weather]);
 
   // Surroundings and the plot frame only change with the location or the building.
   const margin = project.settings.plotMargin ?? 10;
@@ -676,7 +721,22 @@ export function Viewer3D() {
     const diag = Math.hypot(plot.maxX - plot.minX, plot.maxY - plot.minY);
     ctx.controls.maxDistance = Math.max(25, diag * 1.4);
     void ctx.env.update(site, origin, f0.rooms.map((r) => r.points), plot, project.floors);
+    updateCover();
   }, [site, project.floors, margin, fence]);
+
+  /** Where rain and snow must not fall, and where fireflies may dance. */
+  function updateCover() {
+    const ctx = ctxRef.current;
+    if (!ctx) return;
+    const P = projectRef.current;
+    const flat = inFlatRef.current;
+    const wb = plotRef.current;
+    ctx.atmo.covered = (x, z) =>
+      (flat && !!wb && x > wb.minX - 0.5 && x < wb.maxX + 0.5 && z > wb.minY - 0.5 && z < wb.maxY + 0.5) ||
+      P.floors.some((f) => f.rooms.some((r) => pointInPolygon({ x, y: z }, r.points)));
+    ctx.atmo.garden = flat ? null : wb;
+    ctx.atmo.setWeather(weatherRef.current, ctx.camera.position);
+  }
 
   // Locations set before the fitting into the surroundings existed are fitted once.
   useEffect(() => {
@@ -717,6 +777,7 @@ export function Viewer3D() {
     ctx.controls.maxDistance = Math.max(25, Math.hypot(b.maxX - b.minX, b.maxY - b.minY) * 1.4);
     ctx.ground.position.y = info.offsetY - 0.01;
     ctx.dirty = ctx.shadows = true;
+    updateCover();
   }
 
   // ---------- selection outline ----------
@@ -941,6 +1002,119 @@ export function Viewer3D() {
     }
   }, [mode]);
 
+  // ---------- weather ----------
+  function setWeather(w: Weather) {
+    setWeatherState(w);
+    try {
+      localStorage.setItem('hsx.weather', w);
+    } catch {
+      /* ignore */
+    }
+    const ctx = ctxRef.current;
+    if (ctx) {
+      ctx.atmo.setWeather(w, ctx.camera.position);
+      ctx.dirty = true;
+    }
+    sound.weather(w);
+  }
+
+  // ---------- star hunt ----------
+  const huntBest = () => {
+    try {
+      const v = Number(localStorage.getItem(`hsx.hunt.${project.id}`));
+      return v > 0 ? v : null;
+    } catch {
+      return null;
+    }
+  };
+
+  function startHunt() {
+    const ctx = ctxRef.current;
+    if (!ctx) return;
+    if (modeRef.current !== 'walk') {
+      pendingHunt.current = true;
+      useEditor.getState().setMode('walk');
+      return;
+    }
+    sound.unlock();
+    const n = ctx.hunt.start(projectRef.current, inFlatRef.current ? null : plotRef.current);
+    if (!n) {
+      useEditor.getState().showToast('Für die Schatzsuche braucht es mindestens einen Raum.');
+      return;
+    }
+    setHunt({ total: n, found: 0, t0: performance.now(), time: null, best: huntBest(), record: false });
+    setHuntHint(`Finde alle ${n} Sterne! Mia hilft beim Suchen.`);
+    sound.chime(0);
+  }
+
+  function stopHunt() {
+    ctxRef.current?.hunt.clear();
+    setHunt(null);
+    setHuntHint(null);
+  }
+
+  const hintUntil = useRef(0);
+  huntEvents.current = {
+    pick(_s, found, total) {
+      sound.chime(found);
+      if (found < total) {
+        setHunt((h) => (h ? { ...h, found } : h));
+        setHuntHint(found === total - 1 ? 'Nur noch einer!' : `Stern ${found} von ${total}!`);
+        hintUntil.current = performance.now() + 1800;
+        return;
+      }
+      setHunt((h) => {
+        if (!h) return h;
+        const time = (performance.now() - h.t0) / 1000;
+        const record = h.best === null || time < h.best;
+        if (record) {
+          try {
+            localStorage.setItem(`hsx.hunt.${project.id}`, String(time));
+          } catch {
+            /* ignore */
+          }
+        }
+        return { ...h, found, time, record };
+      });
+      setTimeout(() => sound.fanfare(), 250);
+      setHuntHint(null);
+    },
+    near(d, star) {
+      if (performance.now() < hintUntil.current) return;
+      if (star && !star.sniffed && d < 2.6) {
+        star.sniffed = true;
+        if (catRef.current) {
+          sound.meow();
+          setHuntHint('🐈 Mia schnuppert … hier ist ein Stern ganz nah!');
+          hintUntil.current = performance.now() + 2600;
+          return;
+        }
+      }
+      setHuntHint(!isFinite(d) ? 'Auf dieser Etage ist alles gefunden – probier eine andere!' : d < 2.5 ? '🔥 Heiß!' : d < 5 ? '♨️ Warm' : d < 9 ? '🌤️ Lauwarm' : '❄️ Kalt');
+    },
+  };
+
+  // Hunt clock.
+  const [, setClock] = useState(0);
+  useEffect(() => {
+    if (!hunt || hunt.time !== null) return;
+    const id = setInterval(() => setClock((c) => c + 1), 500);
+    return () => clearInterval(id);
+  }, [hunt]);
+
+  // A hunt only lives in the walkthrough; one started from the 3D view begins on arrival.
+  useEffect(() => {
+    if (mode === 'walk') {
+      if (pendingHunt.current) {
+        pendingHunt.current = false;
+        setTimeout(startHunt, 400);
+      }
+    } else if (hunt) stopHunt();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode]);
+
+  const clock = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+
   const lampsLit = lightMode === 'on' || (lightMode === 'auto' && (sunHour < 7.5 || sunHour > 18.5));
 
   const walking = mode === 'walk';
@@ -978,6 +1152,8 @@ export function Viewer3D() {
         onOpen={setSunOpen}
         lightMode={lightMode}
         onLightMode={setLightMode}
+        weather={weather}
+        onWeather={setWeather}
         compact={walking}
       />
       {!walking && (
@@ -1023,6 +1199,9 @@ export function Viewer3D() {
             <button className={`chip x-chip ${recording !== null ? 'rec' : ''}`} disabled={recording !== null} onClick={() => void recordVideo()} title="12 Sekunden Rundflug als Video aufnehmen">
               <Icon name="camera" size={15} /> {recording !== null ? `Aufnahme … ${recording}` : 'Video'}
             </button>
+            <button className="chip x-chip x-hunt-chip" onClick={startHunt} title="Sterne in der Wohnung suchen – auf Zeit">
+              ⭐ Schatzsuche
+            </button>
             {project.floors.length > 1 && (
               <button className="chip" aria-pressed={showAll} onClick={() => setShowAll((v) => !v)} title="Obere Etagen ein- oder ausblenden">
                 {showAll ? 'Obere Etagen: an' : 'Obere Etagen: aus'}
@@ -1036,6 +1215,43 @@ export function Viewer3D() {
           {hintVisible && <div className="hint">Ziehen zum Umsehen · WASD oder Joystick · Auf den Boden tippen, um hinzulaufen</div>}
           {room && <div className="room-toast" aria-live="polite">{room}</div>}
           <Joystick />
+          {hunt && hunt.time === null && (
+            <div className="x-hunt" aria-live="polite">
+              <div className="x-hunt-row">
+                <span className="x-hunt-stars">
+                  {Array.from({ length: hunt.total }, (_, i) => (
+                    <span key={i} className={i < hunt.found ? 'on' : ''}>
+                      ★
+                    </span>
+                  ))}
+                </span>
+                <b>
+                  {hunt.found}/{hunt.total}
+                </b>
+                <span className="x-hunt-time">{clock((performance.now() - hunt.t0) / 1000)}</span>
+              </div>
+              {huntHint && <div className="x-hunt-hint">{huntHint}</div>}
+            </div>
+          )}
+          {hunt && hunt.time !== null && (
+            <>
+              <Confetti />
+              <div className="x-win" role="dialog" aria-label="Schatzsuche geschafft">
+                <div className="x-win-trophy">🏆</div>
+                <h2>Alle {hunt.total} Sterne gefunden!</h2>
+                <p className="x-win-time">{clock(hunt.time)}</p>
+                <p className="muted">{hunt.record ? (hunt.best === null ? 'Erste Bestzeit aufgestellt!' : `Neuer Rekord! Vorher ${clock(hunt.best)}`) : `Bestzeit: ${clock(hunt.best ?? 0)}`}</p>
+                <div className="x-win-actions">
+                  <button className="btn primary" onClick={startHunt}>
+                    <Icon name="play" size={16} /> Nochmal
+                  </button>
+                  <button className="btn" onClick={stopHunt}>
+                    Fertig
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
           <div className="walk-actions">
             {project.floors.length > 1 && (
               <>
@@ -1047,6 +1263,9 @@ export function Viewer3D() {
                 </button>
               </>
             )}
+            <button className={`btn x-toggle ${hunt ? '' : 'x-hunt-btn'}`} aria-pressed={!!hunt} onClick={() => (hunt ? stopHunt() : startHunt())}>
+              ⭐ {hunt ? 'Suche beenden' : 'Schatzsuche'}
+            </button>
             <button
               className="btn x-toggle"
               aria-pressed={lampsLit}
@@ -1118,4 +1337,44 @@ function disposeModel(m: BuiltModel | null) {
     if (o instanceof THREE.Mesh && (o.geometry instanceof THREE.ShapeGeometry || o.geometry instanceof THREE.ExtrudeGeometry)) o.geometry.dispose();
   });
   m.fixtureMat.dispose();
+}
+
+const CONFETTI_COLORS = ['#8f7bff', '#3fd6f0', '#ffc531', '#ff6b8b', '#7ee081', '#ffffff'];
+
+/** A short burst of confetti (pure CSS). */
+function Confetti() {
+  const pieces = useMemo(
+    () =>
+      Array.from({ length: 90 }, (_, i) => ({
+        left: Math.random() * 100,
+        delay: Math.random() * 0.6,
+        dur: 2.2 + Math.random() * 1.6,
+        rot: Math.random() * 720 - 360,
+        drift: Math.random() * 160 - 80,
+        color: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
+        w: 6 + Math.random() * 6,
+      })),
+    [],
+  );
+  return (
+    <div className="x-confetti" aria-hidden>
+      {pieces.map((p, i) => (
+        <span
+          key={i}
+          style={
+            {
+              left: `${p.left}%`,
+              width: p.w,
+              height: p.w * 0.45,
+              background: p.color,
+              animationDelay: `${p.delay}s`,
+              animationDuration: `${p.dur}s`,
+              '--rot': `${p.rot}deg`,
+              '--drift': `${p.drift}px`,
+            } as CSSProperties
+          }
+        />
+      ))}
+    </div>
+  );
 }
