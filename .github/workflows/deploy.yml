@@ -1,8 +1,10 @@
 name: Deploy to GitHub Pages
 
+# Builds the app from main (served at /3D-/) and, if it exists, the independent
+# "HomeStudio X" copy from the branch claude/homestudio-x (served at /3D-/x/).
 on:
   push:
-    branches: [main]
+    branches: [main, claude/homestudio-x]
   workflow_dispatch:
 
 permissions:
@@ -19,13 +21,35 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
       - run: npm ci
       - run: npm test
       - run: npm run build
+
+      - name: Check for the HomeStudio X branch
+        id: x
+        run: |
+          if git ls-remote --exit-code --heads origin claude/homestudio-x >/dev/null; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.x.outputs.exists == 'true'
+        with:
+          ref: claude/homestudio-x
+          path: x-src
+      - name: Build HomeStudio X into /x/
+        if: steps.x.outputs.exists == 'true'
+        working-directory: x-src
+        run: |
+          npm ci
+          npm test
+          npm run build
+          cp -r dist ../dist/x
+
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
