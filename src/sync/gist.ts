@@ -6,9 +6,9 @@ import type { Project } from '../model/types';
  * Per project the newer `updatedAt` wins; deletions travel as tombstones in the index file.
  */
 
-const CFG_KEY = 'hs3d.sync.v1';
-const DESCRIPTION = 'HomeStudio 3D – Projekte (automatisch synchronisiert)';
-const INDEX_FILE = 'homestudio-index.json';
+const CFG_KEY = 'hsx.sync.v1';
+const DESCRIPTION = 'HomeStudio X – Projekte (automatisch synchronisiert)';
+const INDEX_FILE = 'homestudio-x-index.json';
 const fileName = (id: string) => `project-${id}.json`;
 const API = 'https://api.github.com';
 

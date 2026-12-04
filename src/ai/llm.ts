@@ -16,7 +16,7 @@ const MODEL_F32 = 'Qwen2.5-1.5B-Instruct-q4f32_1-MLC';
 export const MODEL_LABEL = 'Qwen 2.5 mit 1,5 Mrd. Parametern';
 export const MODEL_SIZE = 'ca. 1 GB';
 
-const ENABLE_KEY = 'hs3d.localModel';
+const ENABLE_KEY = 'hsx.localModel';
 
 /** Whether the user switched the in-browser model on. */
 export function modelEnabled() {

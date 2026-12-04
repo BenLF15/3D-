@@ -1,7 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 
 export type Theme = 'system' | 'light' | 'dark';
-const KEY = 'hs3d.theme';
+const KEY = 'hsx.theme';
 const listeners = new Set<() => void>();
 
 function read(): Theme {

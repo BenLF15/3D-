@@ -198,7 +198,7 @@ export function parseSurroundings(json: { elements?: OsmEl[] }, site: { lat: num
   return out;
 }
 
-const SUR_CACHE = 'hs3d.surroundings.v3.';
+const SUR_CACHE = 'hsx.surroundings.v3.';
 const RADIUS = 260;
 
 /** Public Overpass servers; they are often busy, so several are tried. */
@@ -255,7 +255,7 @@ function remember(site: { lat: number; lon: number }, data: Surroundings) {
     const old: string[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (k?.startsWith('hs3d.surroundings.')) old.push(k);
+      if (k?.startsWith('hsx.surroundings.')) old.push(k);
     }
     old.slice(0, Math.max(0, old.length - 2)).forEach((k) => localStorage.removeItem(k));
     localStorage.setItem(`${SUR_CACHE}${Date.now()}`, JSON.stringify(e));

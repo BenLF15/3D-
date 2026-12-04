@@ -15,6 +15,9 @@ import { Icon } from './Icon';
 import { Joystick, joystickInput } from './Joystick';
 import { stairsAt } from '../model/stairs';
 import { findEntrance } from '../model/entrance';
+import { Cinema } from '../three/cinema';
+import { Cat } from '../three/cat';
+import { sound } from '../fx/sound';
 
 export type ViewPreset = 'persp' | 'top' | 'front' | 'side';
 export type WallMode = 'auto' | 'full' | 'low';
@@ -44,6 +47,13 @@ interface Ctx {
   keys: Set<string>;
   env: SiteEnvironment;
   hemi: THREE.HemisphereLight;
+  /** Kino-Grafik (null where the device can't do it). */
+  fx: Cinema | null;
+  cat: Cat;
+  /** Camera flight around the building (angular speed, rad/s). */
+  tour: { speed: number } | null;
+  /** Walked distance (for head bob and footsteps). */
+  stride: number;
 }
 
 function cssVar(name: string, fallback: string) {
@@ -113,6 +123,33 @@ export function Viewer3D() {
   const showAllRef = useRef(showAll);
   showAllRef.current = showAll;
   const [walkFloor, setWalkFloor] = useState(0);
+  // ---------- HomeStudio X extras ----------
+  const pref = (k: string, d: boolean) => {
+    try {
+      const v = localStorage.getItem(k);
+      return v == null ? d : v === '1';
+    } catch {
+      return d;
+    }
+  };
+  const savePref = (k: string, v: boolean) => {
+    try {
+      localStorage.setItem(k, v ? '1' : '0');
+    } catch {
+      /* ignore */
+    }
+  };
+  const [fxOn, setFxOn] = useState(() => pref('hsx.cinema', true));
+  const fxRef = useRef(fxOn);
+  fxRef.current = fxOn;
+  const [catOn, setCatOn] = useState(() => pref('hsx.cat', true));
+  const catRef = useRef(catOn);
+  catRef.current = catOn;
+  const [muted, setMuted] = useState(sound.muted);
+  const [touring, setTouring] = useState(false);
+  const [recording, setRecording] = useState<null | number>(null);
+  /** Floor sound under the walker, from the room name. */
+  const surfaceRef = useRef<'wood' | 'tiles' | 'outside'>('wood');
 
   // ---------- one-time setup ----------
   useEffect(() => {
@@ -187,7 +224,17 @@ export function Viewer3D() {
         (info) => applyPlacement(info),
       ),
       hemi,
+      fx: null,
+      cat: new Cat(),
+      tour: null,
+      stride: 0,
     };
+    try {
+      ctx.fx = new Cinema(renderer, scene, camera);
+    } catch {
+      ctx.fx = null;
+    }
+    scene.add(ctx.cat.root);
     ctxRef.current = ctx;
     controls.addEventListener('change', () => (ctx.dirty = true));
 
@@ -195,6 +242,7 @@ export function Viewer3D() {
       const r = host.getBoundingClientRect();
       if (!r.width || !r.height) return;
       renderer.setSize(r.width, r.height, false);
+      ctx.fx?.setSize(r.width, r.height);
       camera.aspect = r.width / r.height;
       camera.updateProjectionMatrix();
       ctx.dirty = true;
@@ -205,7 +253,8 @@ export function Viewer3D() {
 
     viewerApi.current = {
       screenshot: () => {
-        renderer.render(scene, camera);
+        if (ctx.fx && fxRef.current) ctx.fx.render();
+        else renderer.render(scene, camera);
         return renderer.domElement.toDataURL('image/png');
       },
     };
@@ -283,6 +332,9 @@ export function Viewer3D() {
     let raf = 0;
     let last = performance.now();
     let roomCheck = 0;
+    const lastWalk = new THREE.Vector3();
+    let bobAmp = 0;
+    let slow = 0;
 
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
@@ -364,14 +416,49 @@ export function Viewer3D() {
         const targetY = base + (st ? st.u * st.rise : 0) + EYE;
         w.eyeY += (targetY - w.eyeY) * Math.min(1, dt * 12);
         if (Math.abs(targetY - w.eyeY) > 0.001) ctx.dirty = true;
-        camera.position.set(w.pos.x, w.eyeY, w.pos.z);
+        // Head bob and footsteps while walking.
+        const moved = Math.hypot(w.pos.x - lastWalk.x, w.pos.z - lastWalk.z);
+        lastWalk.set(w.pos.x, 0, w.pos.z);
+        const STEP = 0.72;
+        if (moved > 0 && moved < 1) {
+          const before = Math.floor(ctx.stride / STEP);
+          ctx.stride += moved;
+          if (Math.floor(ctx.stride / STEP) !== before) sound.step(surfaceRef.current);
+          bobAmp = Math.min(1, bobAmp + dt * 4);
+        } else bobAmp = Math.max(0, bobAmp - dt * 3);
+        const bob = Math.sin((ctx.stride / STEP) * Math.PI) ** 2 * 0.035 * bobAmp;
+        camera.position.set(w.pos.x, w.eyeY - bob, w.pos.z);
+        // Mia follows.
+        const showCat = catRef.current;
+        ctx.cat.root.visible = showCat;
+        if (showCat) {
+          const segs = [...(collRef.current[w.floor] ?? []), ...extraWalls.current];
+          const pl = plotRef.current;
+          const free = (x: number, z: number) =>
+            (!pl || (x > pl.minX + 0.3 && x < pl.maxX - 0.3 && z > pl.minY + 0.3 && z < pl.maxY - 0.3)) &&
+            segs.every((sg) => projectOnSegment({ x, y: z }, sg.a, sg.b).distance > sg.r + 0.14);
+          ctx.cat.update(dt, w.pos, w.yaw, w.eyeY - EYE, now, free);
+        }
         camera.rotation.set(w.pitch, w.yaw, 0, 'YXZ');
         if (now - roomCheck > 250) {
           roomCheck = now;
           const r = st ? null : P.floors[w.floor].rooms.find((q) => pointInPolygon({ x: w.pos.x, y: w.pos.z }, q.points));
           setRoom(st ? 'Treppe' : (r?.name ?? (w.floor === 0 ? (inFlatRef.current ? 'Hausflur' : 'Draußen') : null)));
+          surfaceRef.current = !r && !st ? (inFlatRef.current ? 'tiles' : 'outside') : r && /bad|wc|dusche|küche|kueche|flur|diele/i.test(r.name) ? 'tiles' : 'wood';
         }
       } else {
+        ctx.cat.root.visible = false;
+        if (ctx.tour && !ctx.tween) {
+          // Camera flight: circle around the target, slowly rising and sinking.
+          const t = ctx.controls.target;
+          const off = camera.position.clone().sub(t);
+          off.applyAxisAngle(new THREE.Vector3(0, 1, 0), ctx.tour.speed * dt);
+          const r = Math.hypot(off.x, off.z);
+          off.y += Math.sin(now * 0.00045) * r * 0.0016;
+          camera.position.copy(t).add(off);
+          ctx.controls.update();
+          ctx.dirty = true;
+        }
         if (ctx.tween) {
           const t = Math.min(1, (now - ctx.tween.t0) / ctx.tween.dur);
           const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
@@ -440,7 +527,11 @@ export function Viewer3D() {
           renderer.shadowMap.needsUpdate = true;
           ctx.shadows = false;
         }
-        renderer.render(scene, camera);
+        // Kino-Grafik; while walking only as long as the device keeps up.
+        if (walking) slow = dt > 0.045 ? slow + dt : Math.max(0, slow - dt);
+        else slow = 0;
+        if (ctx.fx && fxRef.current && slow < 1.5) ctx.fx.render();
+        else renderer.render(scene, camera);
         ctx.dirty = false;
       }
     };
@@ -453,6 +544,8 @@ export function Viewer3D() {
       window.removeEventListener('keyup', up);
       window.removeEventListener('blur', blur);
       controls.dispose();
+      ctx.fx?.dispose();
+      ctx.cat.dispose();
       disposeModel(ctx.model);
       ctx.env.dispose();
       env.dispose();
@@ -559,6 +652,7 @@ export function Viewer3D() {
         l.light.visible = l.light.intensity > 0.001;
       }
       model.fixtureMat.emissiveIntensity = 2.2 * lampsOn;
+      ctx.fx?.setNight(1 - day);
     }
     ctx.dirty = ctx.shadows = true;
   }
@@ -768,6 +862,87 @@ export function Viewer3D() {
     ctx.dirty = true;
   }
 
+  // ---------- HomeStudio X: camera flight, video, toggles ----------
+  const [video, setVideo] = useState<{ url: string; file: File } | null>(null);
+
+  function setTour(on: boolean, speed = (Math.PI * 2) / 24) {
+    const ctx = ctxRef.current;
+    if (!ctx) return;
+    ctx.tour = on ? { speed } : null;
+    setTouring(on);
+    ctx.dirty = true;
+  }
+
+  async function recordVideo() {
+    const ctx = ctxRef.current;
+    if (!ctx || recording !== null) return;
+    const canvas = ctx.renderer.domElement as HTMLCanvasElement & { captureStream?: (fps: number) => MediaStream };
+    if (!canvas.captureStream || typeof MediaRecorder === 'undefined') {
+      alert('Videoaufnahme wird von diesem Browser nicht unterstützt.');
+      return;
+    }
+    const stream = canvas.captureStream(30);
+    const types = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'];
+    const mime = types.find((t) => MediaRecorder.isTypeSupported(t)) ?? '';
+    const rec = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 8_000_000 } : undefined);
+    const chunks: Blob[] = [];
+    rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    const SECONDS = 12;
+    rec.onstop = () => {
+      stream.getTracks().forEach((t) => t.stop());
+      setTour(false);
+      setRecording(null);
+      const type = rec.mimeType || mime || 'video/webm';
+      const blob = new Blob(chunks, { type });
+      const name = `${(project.name || 'Rundflug').replace(/[^\wäöüÄÖÜß -]+/g, '').trim() || 'Rundflug'} – Rundflug.${type.includes('mp4') ? 'mp4' : 'webm'}`;
+      setVideo({ url: URL.createObjectURL(blob), file: new File([blob], name, { type }) });
+    };
+    setTour(true, (Math.PI * 2) / SECONDS);
+    rec.start(250);
+    setRecording(SECONDS);
+    for (let i = SECONDS - 1; i >= 0; i--) {
+      await new Promise((r) => setTimeout(r, 1000));
+      setRecording(i);
+    }
+    rec.stop();
+  }
+
+  async function shareVideo() {
+    if (!video) return;
+    try {
+      if (navigator.canShare?.({ files: [video.file] })) await navigator.share({ files: [video.file], title: video.file.name });
+      else throw new Error('no share');
+    } catch {
+      const a = document.createElement('a');
+      a.href = video.url;
+      a.download = video.file.name;
+      a.click();
+    }
+  }
+
+  // Touching the view ends a camera flight (but not a recording).
+  useEffect(() => {
+    const ctx = ctxRef.current;
+    if (!ctx) return;
+    const stop = () => {
+      if (ctx.tour && recording === null) setTour(false);
+    };
+    ctx.controls.addEventListener('start', stop);
+    return () => ctx.controls.removeEventListener('start', stop);
+  }, [recording]);
+
+  useEffect(() => {
+    const ctx = ctxRef.current;
+    if (!ctx) return;
+    if (mode === 'walk') {
+      setTour(false);
+      ctx.cat.reset();
+      sound.unlock();
+    }
+  }, [mode]);
+
+  const lampsLit = lightMode === 'on' || (lightMode === 'auto' && (sunHour < 7.5 || sunHour > 18.5));
+
   const walking = mode === 'walk';
 
   return (
@@ -828,6 +1003,26 @@ export function Viewer3D() {
               <Icon name="layers" size={15} />
               {wallMode === 'auto' ? 'Puppenhaus' : wallMode === 'low' ? 'Schnitt' : 'Wände voll'}
             </button>
+            <span className="vsep" />
+            {ctxRef.current?.fx !== null && (
+              <button
+                className="chip x-chip"
+                aria-pressed={fxOn}
+                title="Kino-Grafik: weiche Schatten in Ecken, Leuchten, glatte Kanten"
+                onClick={() => {
+                  setFxOn(!fxOn);
+                  savePref('hsx.cinema', !fxOn);
+                  if (ctxRef.current) ctxRef.current.dirty = true;
+                }}>
+                <Icon name="sparkle" size={15} /> Kino
+              </button>
+            )}
+            <button className="chip x-chip" aria-pressed={touring} disabled={recording !== null} onClick={() => setTour(!touring)} title="Automatische Kamerafahrt um das Gebäude">
+              <Icon name={touring ? 'pause' : 'play'} size={15} /> Kamerafahrt
+            </button>
+            <button className={`chip x-chip ${recording !== null ? 'rec' : ''}`} disabled={recording !== null} onClick={() => void recordVideo()} title="12 Sekunden Rundflug als Video aufnehmen">
+              <Icon name="camera" size={15} /> {recording !== null ? `Aufnahme … ${recording}` : 'Video'}
+            </button>
             {project.floors.length > 1 && (
               <button className="chip" aria-pressed={showAll} onClick={() => setShowAll((v) => !v)} title="Obere Etagen ein- oder ausblenden">
                 {showAll ? 'Obere Etagen: an' : 'Obere Etagen: aus'}
@@ -852,6 +1047,40 @@ export function Viewer3D() {
                 </button>
               </>
             )}
+            <button
+              className="btn x-toggle"
+              aria-pressed={lampsLit}
+              onClick={() => {
+                sound.click();
+                setLightMode(lampsLit ? 'off' : 'on');
+              }}>
+              <Icon name={lampsLit ? 'sun' : 'moon'} size={16} /> Licht {lampsLit ? 'aus' : 'an'}
+            </button>
+            <button
+              className="btn x-toggle"
+              aria-pressed={catOn}
+              onClick={() => {
+                setCatOn(!catOn);
+                savePref('hsx.cat', !catOn);
+                if (!catOn) {
+                  ctxRef.current?.cat.reset();
+                  sound.meow();
+                }
+              }}>
+              🐈 {catOn ? 'Mia ist dabei' : 'Mia mitnehmen'}
+            </button>
+            <button
+              className="btn icon x-toggle"
+              aria-pressed={!muted}
+              aria-label={muted ? 'Ton an' : 'Ton aus'}
+              title={muted ? 'Ton an' : 'Ton aus'}
+              onClick={() => {
+                sound.setMuted(!muted);
+                setMuted(!muted);
+                if (muted) sound.unlock();
+              }}>
+              {muted ? '🔇' : '🔊'}
+            </button>
             <button className="btn" onClick={() => enterAtFrontDoor() || enterFloor(0)}>
               <Icon name="door" size={16} /> {inFlat ? 'Zur Wohnungstür' : 'Zur Haustür'}
             </button>
@@ -860,6 +1089,24 @@ export function Viewer3D() {
             </button>
           </div>
         </>
+      )}
+      {video && (
+        <div className="x-video" role="dialog" aria-label="Rundflug-Video">
+          <video src={video.url} autoPlay loop muted playsInline />
+          <div className="x-video-actions">
+            <button className="btn primary" onClick={() => void shareVideo()}>
+              <Icon name="download" size={16} /> Teilen / Speichern
+            </button>
+            <button
+              className="btn"
+              onClick={() => {
+                URL.revokeObjectURL(video.url);
+                setVideo(null);
+              }}>
+              <Icon name="close" size={16} /> Schließen
+            </button>
+          </div>
+        </div>
       )}
     </>
   );

@@ -1,13 +1,13 @@
 {
-  "name": "HomeStudio 3D",
-  "short_name": "HomeStudio",
+  "name": "HomeStudio X",
+  "short_name": "HomeStudio X",
   "description": "Wohnungen und Häuser maßstabsgetreu planen, in 3D einrichten und virtuell begehen.",
   "lang": "de",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#FBF9F6",
-  "theme_color": "#B5683B",
+  "background_color": "#090B16",
+  "theme_color": "#6C4DFF",
   "icons": [
     { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
     { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },

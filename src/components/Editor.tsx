@@ -83,8 +83,8 @@ export function Editor({ id }: { id: string }) {
     if (p) load(p);
     else setMissing(true);
     try {
-      if (sessionStorage.getItem('hs3d.openAi') === id) {
-        sessionStorage.removeItem('hs3d.openAi');
+      if (sessionStorage.getItem('hsx.openAi') === id) {
+        sessionStorage.removeItem('hsx.openAi');
         setTab('ai');
         setSheet('full');
       }

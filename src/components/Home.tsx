@@ -9,6 +9,7 @@ import { scheduleSync } from '../sync/gist';
 import { openSettings, useSyncStatus } from './Settings';
 import type { Project } from '../model/types';
 import { useTheme } from '../theme';
+import { HeroScene } from './HeroScene';
 
 type Sort = 'recent' | 'name' | 'area';
 
@@ -31,6 +32,8 @@ export function Home() {
   const { dark, setTheme } = useTheme();
 
   const refresh = () => setProjects(loadAll());
+  // The most recently edited project with rooms is the start screen's showpiece.
+  const hero = useMemo(() => [...projects].filter((p) => p.floors.some((f) => f.rooms.length)).sort((a, b) => b.updatedAt - a.updatedAt)[0] ?? null, [projects]);
   const sync = useSyncStatus();
 
   useEffect(() => {
@@ -94,7 +97,7 @@ export function Home() {
         <a className="brand" href="#/">
           <img src="./icon.svg" alt="" />
           <span>
-            HOMESTUDIO <small>3D</small>
+            HOMESTUDIO <small className="x-badge">X</small>
           </span>
         </a>
         <div className="spacer" />
@@ -121,15 +124,23 @@ export function Home() {
 
       <main className="wrap">
         <section className="hero">
-          <div className="eyebrow" style={{ color: 'var(--accent)' }}>
-            Planwerkstatt
+          <div className="x-hero-top">
+            <div className="x-hero-text">
+              <div className="eyebrow x-eyebrow">HomeStudio X · Planwerkstatt</div>
+              <h1>
+                Dein Zuhause,
+                <br />
+                <span className="x-grad">bevor es existiert.</span>
+              </h1>
+              <p>Grundriss zeichnen oder per KI erkennen, einrichten, in Kino-Grafik ansehen, als Video teilen und mit Katze Mia durch die Räume spazieren.</p>
+              {hero && (
+                <button className="btn primary x-cta" onClick={() => navigate(`/p/${hero.id}`)}>
+                  <Icon name="play" /> „{hero.name}“ weiterplanen
+                </button>
+              )}
+            </div>
+            {hero && <HeroScene project={hero} dark={dark} />}
           </div>
-          <h1>
-            Deine Wohnung,
-            <br />
-            maßstabsgetreu.
-          </h1>
-          <p>Grundriss zeichnen oder einen Plan als Vorlage nachzeichnen, Möbel einrichten und die Wohnung in 3D begehen, bevor der erste Umzugskarton gepackt ist.</p>
 
           <div className="start-grid">
             <button className="start-card main" onClick={() => create(emptyProject())}>
@@ -144,7 +155,7 @@ export function Home() {
               onClick={() => {
                 const p = emptyProject('Erkannter Grundriss');
                 try {
-                  sessionStorage.setItem('hs3d.openAi', p.id);
+                  sessionStorage.setItem('hsx.openAi', p.id);
                 } catch {
                   /* ignore */
                 }

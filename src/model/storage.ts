@@ -1,8 +1,8 @@
 import type { Floor, Project, Site } from './types';
 import { sampleProject } from './sample';
 
-const INDEX_KEY = 'hs3d.index.v1';
-const PROJECT_KEY = (id: string) => `hs3d.project.v1.${id}`;
+const INDEX_KEY = 'hsx.index.v1';
+const PROJECT_KEY = (id: string) => `hsx.project.v1.${id}`;
 
 export interface ProjectMeta {
   id: string;
@@ -51,8 +51,29 @@ const writeIndex = (ids: string[]) => safeSet(INDEX_KEY, JSON.stringify(ids));
 /** In-memory fallback for browsers where storage is unavailable. */
 const memory = new Map<string, Project>();
 
+/**
+ * HomeStudio X keeps its own projects. On its very first start it takes over a copy of the
+ * projects from the regular HomeStudio app on the same device (that app is left untouched).
+ */
+function importFromHomeStudio(): string[] | null {
+  const raw = safeGet('hs3d.index.v1');
+  if (!raw) return null;
+  try {
+    const ids = (JSON.parse(raw) as unknown[]).filter((x): x is string => typeof x === 'string');
+    const copied = ids.filter((id) => {
+      const p = safeGet(`hs3d.project.v1.${id}`);
+      return p != null && safeSet(PROJECT_KEY(id), p);
+    });
+    if (!copied.length) return null;
+    writeIndex(copied);
+    return copied;
+  } catch {
+    return null;
+  }
+}
+
 export function loadAll(): Project[] {
-  let ids = readIndex();
+  let ids = readIndex() ?? importFromHomeStudio();
   if (ids == null) {
     // First visit: seed the sample apartment.
     // A fixed id lets synced devices treat their first-visit samples as the same project.
@@ -90,7 +111,7 @@ export function saveProject(p: Project): boolean {
   return ok;
 }
 
-const TOMBSTONES_KEY = 'hs3d.deleted.v1';
+const TOMBSTONES_KEY = 'hsx.deleted.v1';
 
 /** Deleted project ids with deletion time, so sync can remove them on other devices too. */
 export function readTombstones(): Record<string, number> {
